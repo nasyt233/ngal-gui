@@ -4,11 +4,25 @@
 
 ## 安装
 
-通用一键安装脚本：
+Linux / macOS 一键安装脚本：
 
 ```sh
 bash -c "$(curl -L https://raw.gitcode.com/nasyt/ngal-gui/raw/main/install.sh)"
 ```
+
+Windows（PowerShell）：
+
+```powershell
+irm https://raw.githubusercontent.com/nasyt233/ngal-gui/main/install.ps1 | iex
+```
+
+也可以直接到 [Releases](https://github.com/nasyt233/ngal-gui/releases) 下载对应平台的单文件程序：
+
+- `ngal-gui-<版本>-win-amd64.exe` / `ngal-gui-<版本>-win-arm64.exe`
+- `ngal-gui-<版本>-linux-amd64` / `ngal-gui-<版本>-linux-arm64`
+- `ngal-gui-<版本>-macos-amd64` / `ngal-gui-<版本>-macos-arm64`
+
+Windows 版会把程序所在目录作为工作目录，首次运行会在旁边自动创建 `assets/` 与 `save/`。
 
 ## 开始编写剧情
 
@@ -33,7 +47,7 @@ bash -c "$(curl -L https://raw.gitcode.com/nasyt/ngal-gui/raw/main/install.sh)"
 - `角色:台词:chapter/hello.ogg` 播放 `assets/voices/chapter/hello.ogg`。换到下一句时会停止上一句语音。
 - 支持 MP3、WAV、Ogg Vorbis、FLAC 音频格式；BGM 和语音音量可在游戏设置中分别调节。
 - `video:opening.mp4` 播放 `assets/videos/opening.mp4`。播放完成后自动继续剧情；点击“跳过视频”后还需再次确认。
-- 视频画面需要系统安装 FFmpeg。Debian/Ubuntu 从源码构建还需 `pkg-config` 与 `libasound2-dev`。
+- 视频画面需要系统安装 FFmpeg（Windows 可把 `ffmpeg.exe` 放在 `ngal-gui.exe` 同目录，或加入 PATH）。Debian/Ubuntu 从源码构建还需 `pkg-config` 与 `libasound2-dev`。
 
 ## 游戏内操作
 

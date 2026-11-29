@@ -12,6 +12,49 @@ const WIDTH: usize = 1280;
 const HEIGHT: usize = 720;
 const FRAME_BYTES: usize = WIDTH * HEIGHT * 4;
 
+/// 定位 ffmpeg 可执行文件：优先程序目录与 assets 目录下的 ffmpeg，
+/// 便携版 Windows 发行包可以把 ffmpeg.exe 放在程序旁边。
+fn ffmpeg_binary() -> String {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("ffmpeg"));
+        }
+    }
+    candidates.push(std::path::Path::new("ffmpeg").to_path_buf());
+
+    for candidate in &candidates {
+        let direct = candidate.exists();
+        if direct {
+            return candidate.to_string_lossy().into_owned();
+        }
+        #[cfg(windows)]
+        {
+            let with_ext = candidate.with_extension("exe");
+            if with_ext.exists() {
+                return with_ext.to_string_lossy().into_owned();
+            }
+        }
+    }
+
+    "ffmpeg".to_string()
+}
+
+#[cfg(windows)]
+fn new_ffmpeg_command() -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new(ffmpeg_binary());
+    // CREATE_NO_WINDOW：避免 Windows 弹出控制台窗口
+    command.creation_flags(0x08000000);
+    command
+}
+
+#[cfg(not(windows))]
+fn new_ffmpeg_command() -> Command {
+    Command::new(ffmpeg_binary())
+}
+
 pub struct VideoPlayer {
     receiver: Receiver<Option<Vec<u8>>>,
     cancel: Arc<AtomicBool>,
@@ -29,12 +72,7 @@ impl VideoPlayer {
         if !std::path::Path::new(path).is_file() {
             return Err(format!("找不到视频文件：{path}"));
         }
-        let mut command = Command::new("ffmpeg");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
+        let mut command = new_ffmpeg_command();
         command
             .args([
                 "-hide_banner",
@@ -86,7 +124,7 @@ impl VideoPlayer {
                         .unwrap_or_default()
                         .as_nanos()
                 ));
-                let extract = Command::new("ffmpeg")
+                let extract = new_ffmpeg_command()
                     .args([
                         "-hide_banner",
                         "-loglevel",

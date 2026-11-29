@@ -204,10 +204,7 @@ impl NgalApp {
             if let Some(end) = result[start..].find(')') {
                 let end_idx = start + end;
                 let cmd = &result[start + 2..end_idx];
-                let output = std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(cmd)
-                    .output()
+                let output = run_shell_command(cmd)
                     .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                     .unwrap_or_else(|_| "[执行失败]".to_string());
                 result.replace_range(start..=end_idx, &output);
@@ -404,5 +401,21 @@ impl NgalApp {
         self.execute_node(ctx);
         self.screen = crate::app::Screen::Game;
         self.last_screen = crate::app::Screen::Game;
+    }
+}
+
+/// 跨平台执行剧本中的 `$(...)` 命令：Windows 用 cmd，其他平台用 sh。
+fn run_shell_command(cmd: &str) -> std::io::Result<std::process::Output> {
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("cmd");
+        command.arg("/C").arg(cmd);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+        command.output()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("sh").arg("-c").arg(cmd).output()
     }
 }

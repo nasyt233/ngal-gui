@@ -1,3 +1,6 @@
+// Windows 发布版不弹出控制台窗口；调试版保留控制台便于看日志。
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod audio;
 mod config;
@@ -25,13 +28,23 @@ use std::env;
 use std::path::Path;
 use std::sync::Arc;
 
+fn home_dir() -> Option<String> {
+    #[cfg(windows)]
+    {
+        if let Ok(profile) = env::var("USERPROFILE") {
+            return Some(profile);
+        }
+    }
+    env::var("HOME").ok()
+}
+
 fn main() -> Result<(), eframe::Error> {
     let args: Vec<String> = env::args().collect();
     if args.len() > 1 {
         let target_dir = &args[1];
 
         let resolved_dir = if target_dir.starts_with('~') {
-            if let Ok(home) = env::var("HOME") {
+            if let Some(home) = home_dir() {
                 target_dir.replacen('~', &home, 1)
             } else {
                 target_dir.clone()

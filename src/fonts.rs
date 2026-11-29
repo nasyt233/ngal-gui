@@ -2,27 +2,45 @@ use eframe::egui::{self, Context, FontData, FontDefinitions, FontFamily, FontId,
 use std::sync::Arc;
 
 pub fn load_system_cjk_font(ctx: &Context) -> bool {
-    let candidates = [
-        // Debian / Ubuntu / Kali
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/arphic/uming.ttc",
-        // Arch
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
-        // macOS
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        // Windows
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "C:\\Windows\\Fonts\\simsun.ttc",
-    ];
+    let mut candidates: Vec<String> = Vec::new();
 
-    for path in candidates {
+    #[cfg(windows)]
+    {
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let fonts_dir = std::path::Path::new(&windir).join("Fonts");
+        for name in [
+            "msyh.ttc",
+            "msyhbd.ttc",
+            "simhei.ttf",
+            "simsun.ttc",
+            "Deng.ttf",
+            "msyhl.ttc",
+        ] {
+            candidates.push(fonts_dir.join(name).to_string_lossy().into_owned());
+        }
+    }
+
+    candidates.extend(
+        [
+            // Debian / Ubuntu / Kali
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/arphic/uming.ttc",
+            // Arch
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
+            // macOS
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        ]
+        .iter()
+        .map(|s| s.to_string()),
+    );
+
+    for path in &candidates {
         if let Ok(bytes) = std::fs::read(path) {
             let mut fonts = FontDefinitions::default();
             fonts
@@ -46,8 +64,8 @@ pub fn load_system_cjk_font(ctx: &Context) -> bool {
 
     eprintln!(
         "[字体] 未找到可用的系统 CJK 字体。\n\
-         请执行: sudo apt install fonts-wqy-microhei\n\
-         然后用 `fc-list :lang=zh` 确认字体已安装。"
+         Linux: sudo apt install fonts-wqy-microhei\n\
+         Windows: 确认 C:\\Windows\\Fonts 下存在微软雅黑或黑体"
     );
     false
 }

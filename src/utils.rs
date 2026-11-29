@@ -57,6 +57,13 @@ impl NgalApp {
                 }
             }
         }
+
+        #[cfg(windows)]
+        {
+            return windows_memory_usage_mb().unwrap_or(0.0);
+        }
+
+        #[allow(unreachable_code)]
         0.0
     }
 
@@ -215,5 +222,57 @@ music:
 end
 "#;
         let _ = std::fs::write(dialogue_ng_path, default_story);
+    }
+}
+
+#[cfg(windows)]
+fn windows_memory_usage_mb() -> Option<f32> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        PageFaultCount: u32,
+        PeakWorkingSetSize: usize,
+        WorkingSetSize: usize,
+        QuotaPeakPagedPoolUsage: usize,
+        QuotaPagedPoolUsage: usize,
+        QuotaPeakNonPagedPoolUsage: usize,
+        QuotaNonPagedPoolUsage: usize,
+        PagefileUsage: usize,
+        PeakPagefileUsage: usize,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+
+    let mut counters = ProcessMemoryCounters {
+        cb: 0,
+        PageFaultCount: 0,
+        PeakWorkingSetSize: 0,
+        WorkingSetSize: 0,
+        QuotaPeakPagedPoolUsage: 0,
+        QuotaPagedPoolUsage: 0,
+        QuotaPeakNonPagedPoolUsage: 0,
+        QuotaNonPagedPoolUsage: 0,
+        PagefileUsage: 0,
+        PeakPagefileUsage: 0,
+    };
+    counters.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+
+    // SAFETY: 传入的进程句柄与结构体均为本函数内的有效指针。
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok != 0 {
+        Some(counters.WorkingSetSize as f32 / (1024.0 * 1024.0))
+    } else {
+        None
     }
 }
