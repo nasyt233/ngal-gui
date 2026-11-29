@@ -1,13 +1,15 @@
 mod app;
+mod audio;
 mod config;
 mod fonts;
+mod game_logic;
 mod parser;
 mod save;
 mod texture;
 mod typewriter;
 mod ui;
-mod game_logic;
 mod utils;
+mod video;
 
 mod screens {
     pub mod game;
@@ -27,7 +29,7 @@ fn main() -> Result<(), eframe::Error> {
     let args: Vec<String> = env::args().collect();
     if args.len() > 1 {
         let target_dir = &args[1];
-        
+
         let resolved_dir = if target_dir.starts_with('~') {
             if let Ok(home) = env::var("HOME") {
                 target_dir.replacen('~', &home, 1)
@@ -77,9 +79,7 @@ fn main() -> Result<(), eframe::Error> {
     eframe::run_native(
         &game_config.title,
         options,
-        Box::new(move |cc| {
-            Ok(Box::new(NgalApp::new(cc, config, config_path)))
-        }),
+        Box::new(move |cc| Ok(Box::new(NgalApp::new(cc, config, config_path)))),
     )
 }
 

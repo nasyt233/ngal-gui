@@ -1,9 +1,9 @@
 use crate::config::{Config, GameConfig, GAME_CONFIG_PATH};
 use crate::fonts::{apply_text_styles, load_system_cjk_font};
 use crate::parser::StoryParser;
+use crate::save::SaveData;
 use crate::texture::load_texture;
 use crate::typewriter::Typewriter;
-use crate::save::SaveData;
 use crate::utils::ensure_asset_structure;
 use eframe::egui::{self, Pos2};
 use std::collections::HashMap;
@@ -31,10 +31,15 @@ pub struct NgalApp {
     pub(crate) current_script_file: String,
     pub(crate) current_label: String,
     pub(crate) current_bgm: Option<String>,
+    pub(crate) audio: crate::audio::AudioManager,
+    pub(crate) video: Option<crate::video::VideoPlayer>,
+    pub(crate) video_skip_confirm: bool,
+    pub(crate) video_notice: Option<String>,
     pub(crate) texture_cache: HashMap<String, egui::TextureHandle>,
     pub(crate) save_slots_cache: HashMap<usize, Option<SaveData>>,
     pub(crate) save_thumb_cache: HashMap<usize, Option<egui::TextureHandle>>,
     pub(crate) saveload_cache_dirty: bool,
+    pub(crate) save_notice: Option<(String, f32)>,
     #[allow(dead_code)]
     pub(crate) portrait_pos: Pos2,
     pub(crate) portrait_scale: f32,
@@ -42,11 +47,11 @@ pub struct NgalApp {
     pub(crate) hide_ui: bool,
     pub(crate) speaker: String,
     pub(crate) typewriter: Typewriter,
-    
+
     pub(crate) parser: StoryParser,
     pub(crate) line_index: usize,
     pub(crate) history: Vec<(String, String)>,
-    
+
     pub(crate) auto_play: bool,
     pub(crate) auto_timer: f32,
     pub(crate) is_skipping: bool,
@@ -55,7 +60,7 @@ pub struct NgalApp {
     pub(crate) input_prompt: String,
     pub(crate) input_buffer: String,
     pub(crate) input_var_name: String,
-    
+
     pub(crate) sleep_timer: f32,
 
     pub(crate) splash_index: usize,
@@ -66,12 +71,12 @@ pub struct NgalApp {
 impl NgalApp {
     pub fn new(cc: &eframe::CreationContext<'_>, config: Config, config_path: String) -> Self {
         let ctx = &cc.egui_ctx;
-    
+
         ensure_asset_structure(GAME_CONFIG_PATH);
         let game_config = GameConfig::load_or_default(GAME_CONFIG_PATH);
         load_system_cjk_font(ctx);
         apply_text_styles(ctx);
-    
+
         let initial_screen = if !game_config.splash_screens.is_empty() {
             Screen::Splash
         } else {
@@ -80,10 +85,10 @@ impl NgalApp {
 
         let default_bg_path = game_config.get_background_path();
         let script_path = game_config.get_index_path();
-        
+
         let parser = StoryParser::load_from_file(&script_path);
         let default_bg = load_texture(ctx, &default_bg_path);
-    
+
         let speed = config.text_speed;
         Self {
             screen: initial_screen,
@@ -97,10 +102,15 @@ impl NgalApp {
             current_script_file: script_path,
             current_label: "index".to_string(),
             current_bgm: None,
+            audio: crate::audio::AudioManager::default(),
+            video: None,
+            video_skip_confirm: false,
+            video_notice: None,
             texture_cache: HashMap::new(),
             save_slots_cache: HashMap::new(),
             save_thumb_cache: HashMap::new(),
             saveload_cache_dirty: true,
+            save_notice: None,
             portrait: None,
             portrait_pos: Pos2::new(0.5, 0.85),
             portrait_scale: 0.5,
@@ -134,12 +144,34 @@ impl eframe::App for NgalApp {
             Screen::Menu => self.draw_menu(ctx),
             Screen::Settings => self.draw_settings(ctx),
             Screen::Game => {
-                self.preload_upcoming_images(ctx);
+                if self.video.is_none() {
+                    self.preload_upcoming_images(ctx);
+                }
                 self.draw_game(ctx);
-            },
+            }
             Screen::Save => self.draw_saveload(ctx, true),
             Screen::Load => self.draw_saveload(ctx, false),
         }
+
+        let in_game = self.screen == Screen::Game;
+        let story_audio = in_game
+            || (self.last_screen == Screen::Game
+                && matches!(self.screen, Screen::Settings | Screen::Save | Screen::Load));
+        if !story_audio {
+            self.audio.stop_voice();
+        }
+        let menu_bgm = (!story_audio && self.screen != Screen::Splash)
+            .then(|| self.game_config.get_bgm_path())
+            .flatten();
+        let bgm = if self.video.is_some() {
+            None
+        } else if story_audio {
+            self.current_bgm.as_deref()
+        } else {
+            menu_bgm.as_deref()
+        };
+        self.audio.play_bgm(bgm, self.config.bgm_volume);
+        self.audio.set_voice_volume(self.config.voice_volume);
 
         if self.config.show_fps {
             self.draw_performance_overlay(ctx);

@@ -19,11 +19,11 @@ impl NgalApp {
             let mut paths_to_check = Vec::new();
 
             if let Some(ref text) = node.text {
-                if text.starts_with("bg:") {
-                    let path = format!("assets/portraits/{}", text.strip_prefix("bg:").unwrap().trim());
+                if let Some(value) = text.strip_prefix("bg:") {
+                    let path = format!("assets/portraits/{}", value.trim());
                     paths_to_check.push(path);
-                } else if text.starts_with("img:") {
-                    let parts: Vec<&str> = text.strip_prefix("img:").unwrap().split(':').collect();
+                } else if let Some(value) = text.strip_prefix("img:") {
+                    let parts: Vec<&str> = value.split(':').collect();
                     if !parts.is_empty() && !parts[0].is_empty() {
                         let path = format!("assets/portraits/{}", parts[0].trim());
                         paths_to_check.push(path);
@@ -101,9 +101,12 @@ impl NgalApp {
                             }
 
                             ui.label(
-                                RichText::new(format!("显存纹理缓存: {} 项", self.texture_cache.len()))
-                                    .size(12.0)
-                                    .color(Color32::from_rgb(200, 220, 250)),
+                                RichText::new(format!(
+                                    "显存纹理缓存: {} 项",
+                                    self.texture_cache.len()
+                                ))
+                                .size(12.0)
+                                .color(Color32::from_rgb(200, 220, 250)),
                             );
                         });
                     });
@@ -115,6 +118,7 @@ pub fn ensure_asset_structure(game_config_path: &str) {
     for d in [
         "assets/dialog",
         "assets/music",
+        "assets/videos",
         "assets/portraits",
         "assets/voices",
         "save",
@@ -138,7 +142,11 @@ pub fn ensure_asset_structure(game_config_path: &str) {
     }
 
     let dialogue_ng_path = "assets/dialog/dialogue.ng";
-    if !Path::new(dialogue_ng_path).exists() || std::fs::metadata(dialogue_ng_path).map(|m| m.len() == 0).unwrap_or(true) {
+    if !Path::new(dialogue_ng_path).exists()
+        || std::fs::metadata(dialogue_ng_path)
+            .map(|m| m.len() == 0)
+            .unwrap_or(true)
+    {
         let default_story = r#"# ngal 示例教学默认剧情
 [welcome]
 第一章

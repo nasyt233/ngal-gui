@@ -1,7 +1,9 @@
 use crate::app::{NgalApp, Screen};
 use crate::save::SaveData;
 use crate::texture::load_texture;
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
+use eframe::egui::{
+    self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+};
 
 pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Context) -> bool {
     if app.line_index >= app.parser.nodes.len() {
@@ -25,8 +27,13 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         );
 
         // 半透明毛玻璃背景遮罩
-        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(180));
-        ui.painter().rect_filled(log_rect, 12.0, Color32::from_rgba_premultiplied(18, 22, 38, 245));
+        ui.painter()
+            .rect_filled(screen, 0.0, Color32::from_black_alpha(180));
+        ui.painter().rect_filled(
+            log_rect,
+            12.0,
+            Color32::from_rgba_premultiplied(18, 22, 38, 245),
+        );
         ui.painter().rect_stroke(
             log_rect,
             12.0,
@@ -37,37 +44,58 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         let mut close_log = false;
         let mut jump_target_index: Option<usize> = None;
 
-        ui.allocate_new_ui(
-            UiBuilder::new().max_rect(log_rect.shrink(24.0)),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("对话历史 (Backlog) - 点击记录可直接跳转回溯").size(16.0).strong().color(Color32::from_rgb(255, 220, 90)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(RichText::new("✖ 关闭").size(14.0).color(Color32::WHITE)).clicked() {
-                            close_log = true;
-                        }
-                    });
+        ui.allocate_new_ui(UiBuilder::new().max_rect(log_rect.shrink(24.0)), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("对话历史 (Backlog) - 点击记录可直接跳转回溯")
+                        .size(16.0)
+                        .strong()
+                        .color(Color32::from_rgb(255, 220, 90)),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button(RichText::new("✖ 关闭").size(14.0).color(Color32::WHITE))
+                        .clicked()
+                    {
+                        close_log = true;
+                    }
                 });
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(10.0);
+            });
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(10.0);
 
-                // 滚动区域展示历史记录
-                egui::ScrollArea::vertical().max_height(log_rect.height() - 80.0).show(ui, |ui| {
+            // 滚动区域展示历史记录
+            egui::ScrollArea::vertical()
+                .max_height(log_rect.height() - 80.0)
+                .show(ui, |ui| {
                     for (idx, (speaker, text)) in app.history.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            let speaker_text = if speaker.is_empty() { "旁白".to_string() } else { speaker.clone() };
-                            
+                            let speaker_text = if speaker.is_empty() {
+                                "旁白".to_string()
+                            } else {
+                                speaker.clone()
+                            };
+
                             let item_text = format!("【{}】: {}", speaker_text, text);
-                            if ui.add(egui::Button::new(RichText::new(item_text).size(14.0).color(Color32::from_rgb(220, 220, 220))).frame(false)).clicked() {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(item_text)
+                                            .size(14.0)
+                                            .color(Color32::from_rgb(220, 220, 220)),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                            {
                                 jump_target_index = Some(idx);
                             }
                         });
                         ui.add_space(6.0);
                     }
                 });
-            },
-        );
+        });
 
         if close_log {
             app.show_log = false;
@@ -89,16 +117,20 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
             }
         }
 
-        return interacted;
+        // Closing the backlog or jumping from it must not also advance the story.
+        return true;
     }
 
     // ==========================================
-    // 1. 底层：始终渲染底部的常规对话框与右上角功能工具栏
+    // 1. 底层：对话框与工具菜单
     // ==========================================
     let box_height = screen.height() * 0.22;
     let margin = 20.0;
     let dialog_rect = Rect::from_min_max(
-        Pos2::new(screen.left() + margin, screen.bottom() - box_height - margin),
+        Pos2::new(
+            screen.left() + margin,
+            screen.bottom() - box_height - margin,
+        ),
         Pos2::new(screen.right() - margin, screen.bottom() - margin),
     );
 
@@ -115,7 +147,12 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         let name_pos = Pos2::new(dialog_rect.left(), dialog_rect.top() - name_size.y - 6.0);
         let name_rect = Rect::from_min_size(name_pos, name_size);
 
-        ui.painter().rect_filled(name_rect, 6.0, Color32::from_rgba_premultiplied(30, 40, 65, 230));
+        let name_alpha = (app.config.nameplate_opacity.clamp(0.1, 1.0) * 255.0) as u8;
+        ui.painter().rect_filled(
+            name_rect,
+            6.0,
+            Color32::from_rgba_premultiplied(30, 40, 65, name_alpha),
+        );
         ui.painter().rect_stroke(
             name_rect,
             6.0,
@@ -124,7 +161,8 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         );
 
         let text_pos = name_rect.min + Vec2::new(padding, 5.0);
-        ui.painter().galley(text_pos, galley, Color32::from_rgb(255, 220, 90));
+        ui.painter()
+            .galley(text_pos, galley, Color32::from_rgb(255, 220, 90));
     }
 
     // 对话框背景与边框
@@ -140,127 +178,159 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         StrokeKind::Inside,
     );
 
-    // 底部对话框内部内容区
-    ui.allocate_new_ui(
-        UiBuilder::new().max_rect(dialog_rect.shrink(18.0)),
-        |ui| {
-            ui.horizontal(|ui| {
-                let available_w = ui.available_width() - 480.0;
-                ui.allocate_new_ui(
-                    UiBuilder::new().max_rect(Rect::from_min_size(ui.cursor().min, Vec2::new(available_w.max(100.0), ui.available_height()))),
-                    |ui| {
-                        // 在闭包内部按需获取当前节点信息，避免全局借用冲突
-                        let current_node = &app.parser.nodes[app.line_index];
-                        let display_text = if app.waiting_input {
-                            app.input_prompt.clone()
-                        } else if !current_node.choices.is_empty() {
-                            current_node.text.clone().unwrap_or_else(|| "请选择分支".to_string())
-                        } else {
-                            app.typewriter.visible_text().to_string()
-                        };
+    // Keep dialogue full-width and anchor the persistent toolbar to its lower-right.
+    let content_rect = dialog_rect.shrink(18.0);
+    let toolbar_height = if content_rect.width() < 520.0 {
+        56.0
+    } else {
+        28.0
+    };
+    let text_rect = Rect::from_min_max(
+        content_rect.min,
+        Pos2::new(
+            content_rect.right(),
+            (content_rect.bottom() - toolbar_height).max(content_rect.top()),
+        ),
+    );
+    ui.allocate_new_ui(UiBuilder::new().max_rect(text_rect), |ui| {
+        let Some(current_node) = app.parser.nodes.get(app.line_index) else {
+            return;
+        };
+        let display_text = if app.waiting_input {
+            app.input_prompt.clone()
+        } else if !current_node.choices.is_empty() {
+            current_node
+                .text
+                .clone()
+                .unwrap_or_else(|| "请选择分支".to_string())
+        } else {
+            app.typewriter.visible_text().to_string()
+        };
+        ui.add(
+            egui::Label::new(
+                RichText::new(display_text)
+                    .size(app.config.dialog_font_size)
+                    .color(Color32::from_rgb(240, 240, 240)),
+            )
+            .wrap(),
+        );
+    });
 
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(display_text)
-                                    .size(16.0)
-                                    .color(Color32::from_rgb(240, 240, 240)),
-                            )
-                            .wrap(),
-                        );
-                    },
-                );
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+    let toolbar_rect = Rect::from_min_max(
+        Pos2::new(
+            content_rect.left(),
+            (content_rect.bottom() - toolbar_height).max(content_rect.top()),
+        ),
+        content_rect.max,
+    );
+    ui.allocate_new_ui(UiBuilder::new().max_rect(toolbar_rect), |ui| {
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let accent = app.config.accent_color();
+                    let hover_time = ctx.input(|input| input.time) as f32;
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(40));
                     let toolbar_btn = |ui: &mut Ui, label: &str, active: bool| -> bool {
-                        let display_label = if active { format!("{} [ON]", label) } else { label.to_string() };
-                        let font_id = FontId::proportional(13.0);
-                        let galley = ui.painter().layout_no_wrap(display_label, font_id, Color32::WHITE);
-                        let desired_size = galley.size() + Vec2::new(14.0, 6.0);
-                        let (rect, resp) = ui.allocate_exact_size(desired_size, egui::Sense::click());
-
-                        let is_hovered = resp.hovered();
-                        let text_color = if is_hovered || active { Color32::WHITE } else { Color32::from_rgb(200, 215, 235) };
-                        let bg_color = if is_hovered { 
-                            Color32::from_rgba_premultiplied(70, 130, 180, 80) 
-                        } else if active { 
-                            Color32::from_rgba_premultiplied(70, 130, 180, 50) 
-                        } else { 
-                            Color32::TRANSPARENT 
+                        let text = if active {
+                            format!("{label} ·")
+                        } else {
+                            label.to_owned()
                         };
-
-                        if bg_color != Color32::TRANSPARENT {
-                            ui.painter().rect_filled(rect, 4.0, bg_color);
-                        }
-                        let text_pos = rect.min + (rect.size() - galley.size()) * 0.5;
-                        ui.painter().galley(text_pos, galley, text_color);
-
-                        resp.clicked()
+                        let response = ui
+                            .add(
+                                egui::Label::new(RichText::new(text).size(12.0).strong().color(
+                                    if active {
+                                        {
+                                            Color32::from_rgb(accent.0, accent.1, accent.2)
+                                        }
+                                    } else {
+                                        Color32::from_rgb(235, 240, 238)
+                                            .gamma_multiply(0.92 + 0.08 * (hover_time.sin().abs()))
+                                    },
+                                ))
+                                .selectable(false)
+                                .sense(egui::Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(if active {
+                                format!("{label}（已开启）")
+                            } else {
+                                label.to_owned()
+                            });
+                        response.clicked()
                     };
 
-                    if toolbar_btn(ui, "Auto", app.auto_play) {
-                        app.auto_play = !app.auto_play;
+                    if toolbar_btn(ui, "Settings", false) {
+                        interacted = true;
+                        app.screen = Screen::Settings;
                     }
-                    ui.add_space(4.0);
-
-                    if toolbar_btn(ui, "Skip", app.is_skipping) {
-                        app.is_skipping = !app.is_skipping;
-                    }
-                    ui.add_space(4.0);
-
-                    if toolbar_btn(ui, "History", false) {
-                        app.show_log = !app.show_log;
-                    }
-                    ui.add_space(4.0);
-
-                    if toolbar_btn(ui, "Load", false) {
-                        app.last_screen = Screen::Game;
-                        app.screen = Screen::Load;
-                        app.saveload_cache_dirty = true;
-                    }
-                    ui.add_space(4.0);
-
-                    if toolbar_btn(ui, "Q.L", false) {
-                        if let Some(loaded) = SaveData::load_from_slot(99) {
-                            app.load_save_data(loaded, ctx);
-                            app.screen = Screen::Game;
-                            app.last_screen = Screen::Game;
-                        }
-                    }
-                    ui.add_space(4.0);
-
-                    if toolbar_btn(ui, "Q.S", false) {
-                        let new_save = app.create_save_data();
-                        let _ = SaveData::save_to_slot(99, &new_save);
-                    }
-                    ui.add_space(4.0);
-
                     if toolbar_btn(ui, "Save", false) {
+                        interacted = true;
                         app.last_screen = Screen::Game;
                         app.screen = Screen::Save;
                         app.saveload_cache_dirty = true;
                     }
-                    ui.add_space(4.0);
-
-                    if toolbar_btn(ui, "Settings", false) {
-                        app.screen = Screen::Settings;
+                    if toolbar_btn(ui, "Q.S", false) {
+                        interacted = true;
+                        let data = app.create_save_data();
+                        if SaveData::save_to_slot(99, &data).is_ok() {
+                            app.save_slots_cache.insert(99, Some(data));
+                            app.save_thumb_cache.insert(99, None);
+                            app.save_notice = Some(("快速存档已保存".into(), 2.0));
+                        } else {
+                            app.save_notice = Some(("快速存档失败".into(), 4.0));
+                        }
+                    }
+                    if toolbar_btn(ui, "Q.L", false) {
+                        interacted = true;
+                        match SaveData::load_from_slot(99) {
+                            Some(data) => app.load_save_data(data, ctx),
+                            None => app.save_notice = Some(("没有可读取的快速存档".into(), 3.0)),
+                        }
+                    }
+                    if toolbar_btn(ui, "Load", false) {
+                        interacted = true;
+                        app.last_screen = Screen::Game;
+                        app.screen = Screen::Load;
+                        app.saveload_cache_dirty = true;
+                    }
+                    if toolbar_btn(ui, "History", false) {
+                        interacted = true;
+                        app.show_log = !app.show_log;
+                    }
+                    if toolbar_btn(ui, "Skip", app.is_skipping) {
+                        interacted = true;
+                        app.is_skipping = !app.is_skipping;
+                    }
+                    if toolbar_btn(ui, "Auto", app.auto_play) {
+                        interacted = true;
+                        app.auto_play = !app.auto_play;
                     }
                 });
             });
-        },
-    );
+        });
+    });
 
     // ==========================================
     // 2. Choose 选择支或 Input 输入状态
     // ==========================================
-    let has_choices = !app.parser.nodes[app.line_index].choices.is_empty();
-    if has_choices {
-        let choices = app.parser.nodes[app.line_index].choices.clone();
+    let Some(current_node) = app.parser.nodes.get(app.line_index) else {
+        return interacted;
+    };
+    if !current_node.choices.is_empty() {
+        let choices = current_node.choices.clone();
         let box_height = (choices.len() as f32 * 46.0) + 70.0;
         let center_rect = Rect::from_center_size(screen.center(), Vec2::new(480.0, box_height));
 
-        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(100));
+        ui.painter()
+            .rect_filled(screen, 0.0, Color32::from_black_alpha(100));
 
-        ui.painter().rect_filled(center_rect, 12.0, Color32::from_rgba_premultiplied(18, 22, 38, 245));
+        ui.painter().rect_filled(
+            center_rect,
+            12.0,
+            Color32::from_rgba_premultiplied(18, 22, 38, 245),
+        );
         ui.painter().rect_stroke(
             center_rect,
             12.0,
@@ -268,35 +338,42 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
             StrokeKind::Inside,
         );
 
-        ui.allocate_new_ui(
-            UiBuilder::new().max_rect(center_rect.shrink(20.0)),
-            |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("请做出你的选择").size(18.0).strong().color(Color32::from_rgb(255, 220, 90)));
-                    ui.add_space(14.0);
-                    for (text, target) in choices {
-                        let btn = ui.add_sized(
-                            Vec2::new(400.0, 38.0),
-                            egui::Button::new(RichText::new(&text).size(16.0).color(Color32::WHITE)),
-                        );
-                        if btn.clicked() {
-                            interacted = true;
-                            app.jump_to_label(&target, ctx);
-                        }
-                        ui.add_space(6.0);
+        ui.allocate_new_ui(UiBuilder::new().max_rect(center_rect.shrink(20.0)), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("请做出你的选择")
+                        .size(18.0)
+                        .strong()
+                        .color(Color32::from_rgb(255, 220, 90)),
+                );
+                ui.add_space(14.0);
+                for (text, target) in choices {
+                    let btn = ui.add_sized(
+                        Vec2::new(400.0, 38.0),
+                        egui::Button::new(RichText::new(&text).size(16.0).color(Color32::WHITE)),
+                    );
+                    if btn.clicked() {
+                        interacted = true;
+                        app.jump_to_label(&target, ctx);
                     }
-                });
-            },
-        );
+                    ui.add_space(6.0);
+                }
+            });
+        });
         return interacted;
     }
 
     if app.waiting_input {
         let center_rect = Rect::from_center_size(screen.center(), Vec2::new(440.0, 160.0));
 
-        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(100));
+        ui.painter()
+            .rect_filled(screen, 0.0, Color32::from_black_alpha(100));
 
-        ui.painter().rect_filled(center_rect, 12.0, Color32::from_rgba_premultiplied(18, 22, 38, 245));
+        ui.painter().rect_filled(
+            center_rect,
+            12.0,
+            Color32::from_rgba_premultiplied(18, 22, 38, 245),
+        );
         ui.painter().rect_stroke(
             center_rect,
             12.0,
@@ -304,32 +381,45 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
             StrokeKind::Inside,
         );
 
-        ui.allocate_new_ui(
-            UiBuilder::new().max_rect(center_rect.shrink(20.0)),
-            |ui| {
-                ui.vertical_centered(|ui| {
-                    let prompt_title = if app.input_prompt.is_empty() { "请输入内容" } else { &app.input_prompt };
-                    ui.label(RichText::new(prompt_title).size(18.0).strong().color(Color32::from_rgb(255, 220, 90)));
-                    ui.add_space(16.0);
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut app.input_buffer)
-                            .desired_width(360.0)
-                            .font(FontId::proportional(16.0)),
-                    );
-                    ui.add_space(16.0);
-                    if ui.add_sized(Vec2::new(120.0, 32.0), egui::Button::new(RichText::new("确定").size(15.0))).clicked() 
-                        || (resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter))) 
-                    {
-                        if !app.input_buffer.is_empty() {
-                            app.parser.variables.insert(app.input_var_name.clone(), app.input_buffer.clone());
-                        }
-                        app.waiting_input = false;
-                        app.advance(ctx);
-                        interacted = true;
+        ui.allocate_new_ui(UiBuilder::new().max_rect(center_rect.shrink(20.0)), |ui| {
+            ui.vertical_centered(|ui| {
+                let prompt_title = if app.input_prompt.is_empty() {
+                    "请输入内容"
+                } else {
+                    &app.input_prompt
+                };
+                ui.label(
+                    RichText::new(prompt_title)
+                        .size(18.0)
+                        .strong()
+                        .color(Color32::from_rgb(255, 220, 90)),
+                );
+                ui.add_space(16.0);
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut app.input_buffer)
+                        .desired_width(360.0)
+                        .font(FontId::proportional(16.0)),
+                );
+                ui.add_space(16.0);
+                if ui
+                    .add_sized(
+                        Vec2::new(120.0, 32.0),
+                        egui::Button::new(RichText::new("确定").size(15.0)),
+                    )
+                    .clicked()
+                    || (resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)))
+                {
+                    if !app.input_buffer.is_empty() {
+                        app.parser
+                            .variables
+                            .insert(app.input_var_name.clone(), app.input_buffer.clone());
                     }
-                });
-            },
-        );
+                    app.waiting_input = false;
+                    app.advance(ctx);
+                    interacted = true;
+                }
+            });
+        });
         return interacted;
     }
     interacted

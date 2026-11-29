@@ -10,13 +10,13 @@ impl NgalApp {
         self.current_script_file = script_path.clone();
         self.current_label = "index".to_string();
         self.parser = StoryParser::load_from_file(&script_path);
-        
+
         self.line_index = 0;
         self.history.clear();
         self.parser.variables.clear();
         self.portrait = None;
         self.current_portrait_path = None;
-        self.current_bgm = None;
+        self.current_bgm = self.game_config.get_bgm_path();
 
         let default_bg = self.game_config.get_background_path();
         self.background = self.load_cached_texture(ctx, &default_bg);
@@ -28,8 +28,15 @@ impl NgalApp {
     }
 
     pub fn execute_node(&mut self, ctx: &egui::Context) {
+        self.audio.stop_voice();
+        self.video = None;
+        self.auto_timer = 0.0;
+        self.video_skip_confirm = false;
         while self.line_index < self.parser.nodes.len() {
             let node = self.parser.nodes[self.line_index].clone();
+            if let Some(path) = node.music_path.as_deref() {
+                self.current_bgm = (!path.is_empty()).then(|| path.to_owned());
+            }
 
             // 1. 背景处理
             if let Some(bg) = &node.bg_path {
@@ -40,7 +47,7 @@ impl NgalApp {
                     self.background = self.load_cached_texture(ctx, bg);
                     self.current_bg_path = Some(bg.clone());
                 }
-            } 
+            }
 
             // 2. 立绘处理
             if let Some(port) = &node.portrait_path {
@@ -76,7 +83,10 @@ impl NgalApp {
                     CommandAction::SetVar { expr } => {
                         self.eval_expression(expr);
                     }
-                    CommandAction::IfJump { condition, target_label } => {
+                    CommandAction::IfJump {
+                        condition,
+                        target_label,
+                    } => {
                         if self.eval_condition(condition) {
                             if !target_label.is_empty() {
                                 self.current_label = target_label.clone();
@@ -90,7 +100,8 @@ impl NgalApp {
                     CommandAction::Sleep(secs) => {
                         self.sleep_timer = *secs;
                         self.speaker = "系统".to_string();
-                        self.typewriter.set_text(&format!("（等待中... {:.1}s）", secs));
+                        self.typewriter
+                            .set_text(&format!("（等待中... {:.1}s）", secs));
                         return;
                     }
                     CommandAction::Input { prompt, var_name } => {
@@ -103,6 +114,18 @@ impl NgalApp {
                         self.input_prompt = resolved_prompt;
                         return;
                     }
+                    CommandAction::Video { path } => match crate::video::VideoPlayer::start(path) {
+                        Ok(player) => {
+                            self.audio.play_bgm(None, self.config.bgm_volume);
+                            self.video = Some(player);
+                            return;
+                        }
+                        Err(err) => {
+                            self.video_notice = Some(format!("视频无法播放：{err}"));
+                            self.line_index += 1;
+                            continue;
+                        }
+                    },
                     CommandAction::End => {
                         self.screen = crate::app::Screen::Menu;
                         self.last_screen = crate::app::Screen::Menu;
@@ -112,6 +135,7 @@ impl NgalApp {
                         self.portrait = None;
                         self.current_portrait_path = None;
                         self.current_bgm = None;
+                        self.audio.stop_voice();
                         self.history.clear();
                         self.parser.variables.clear();
                         self.line_index = 0;
@@ -129,6 +153,9 @@ impl NgalApp {
 
                 self.speaker = resolved_speaker;
                 self.typewriter.set_text(&resolved_text);
+                if let Some(path) = node.voice_path.as_deref() {
+                    self.audio.play_voice(path, self.config.voice_volume);
+                }
                 if !resolved_text.is_empty() {
                     self.history.push((self.speaker.clone(), resolved_text));
                 }
@@ -140,20 +167,23 @@ impl NgalApp {
     }
 
     /// 按需懒加载纹理器
-    pub fn load_cached_texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+    pub fn load_cached_texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: &str,
+    ) -> Option<egui::TextureHandle> {
         if path.is_empty() {
             return None;
         }
         if let Some(tex) = self.texture_cache.get(path) {
             return Some(tex.clone());
         }
-        
+
         if self.texture_cache.len() >= 15 {
             let current_bg = self.current_bg_path.clone();
             let current_port = self.current_portrait_path.clone();
-            self.texture_cache.retain(|k, _| {
-                Some(k.clone()) == current_bg || Some(k.clone()) == current_port
-            });
+            self.texture_cache
+                .retain(|k, _| Some(k.clone()) == current_bg || Some(k.clone()) == current_port);
         }
 
         if let Some(tex) = load_texture(ctx, path) {
@@ -197,7 +227,9 @@ impl NgalApp {
         if self.waiting_input {
             return;
         }
-        if self.line_index < self.parser.nodes.len() && !self.parser.nodes[self.line_index].choices.is_empty() {
+        if self.line_index < self.parser.nodes.len()
+            && !self.parser.nodes[self.line_index].choices.is_empty()
+        {
             return;
         }
 
@@ -219,7 +251,9 @@ impl NgalApp {
 
     fn eval_expression(&mut self, expr: &str) {
         let parts: Vec<&str> = expr.split('=').map(|s| s.trim()).collect();
-        if parts.len() != 2 { return; }
+        if parts.len() != 2 {
+            return;
+        }
         let var = parts[0];
         let val_expr = parts[1];
 
@@ -227,23 +261,31 @@ impl NgalApp {
             let ops: Vec<&str> = val_expr.split('+').map(|s| s.trim()).collect();
             let left = self.get_val_num(ops[0]);
             let right = self.get_val_num(ops[1]);
-            self.parser.variables.insert(var.to_string(), (left + right).to_string());
+            self.parser
+                .variables
+                .insert(var.to_string(), (left + right).to_string());
         } else if val_expr.contains('-') {
             let ops: Vec<&str> = val_expr.split('-').map(|s| s.trim()).collect();
             let left = self.get_val_num(ops[0]);
             let right = self.get_val_num(ops[1]);
-            self.parser.variables.insert(var.to_string(), (left - right).to_string());
+            self.parser
+                .variables
+                .insert(var.to_string(), (left - right).to_string());
         } else if val_expr.contains('*') {
             let ops: Vec<&str> = val_expr.split('*').map(|s| s.trim()).collect();
             let left = self.get_val_num(ops[0]);
             let right = self.get_val_num(ops[1]);
-            self.parser.variables.insert(var.to_string(), (left * right).to_string());
+            self.parser
+                .variables
+                .insert(var.to_string(), (left * right).to_string());
         } else if val_expr.contains('/') {
             let ops: Vec<&str> = val_expr.split('/').map(|s| s.trim()).collect();
             let left = self.get_val_num(ops[0]);
             let right = self.get_val_num(ops[1]);
             let res = if right != 0 { left / right } else { 0 };
-            self.parser.variables.insert(var.to_string(), res.to_string());
+            self.parser
+                .variables
+                .insert(var.to_string(), res.to_string());
         } else {
             let resolved = self.resolve_val(val_expr);
             self.parser.variables.insert(var.to_string(), resolved);
@@ -254,12 +296,20 @@ impl NgalApp {
         if let Ok(n) = s.parse::<i32>() {
             n
         } else {
-            self.parser.variables.get(s).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0)
+            self.parser
+                .variables
+                .get(s)
+                .and_then(|v| v.parse::<i32>().ok())
+                .unwrap_or(0)
         }
     }
 
     fn resolve_val(&self, s: &str) -> String {
-        self.parser.variables.get(s).cloned().unwrap_or_else(|| s.to_string())
+        self.parser
+            .variables
+            .get(s)
+            .cloned()
+            .unwrap_or_else(|| s.to_string())
     }
 
     fn eval_condition(&self, cond: &str) -> bool {
@@ -283,11 +333,14 @@ impl NgalApp {
     }
 
     pub fn create_save_data(&self) -> SaveData {
-        let image_params = self.current_portrait_path.as_ref().map(|filename| ImageParams {
-            filename: filename.clone(),
-            position: self.portrait_align,
-            scale: self.portrait_scale * 100.0,
-        });
+        let image_params = self
+            .current_portrait_path
+            .as_ref()
+            .map(|filename| ImageParams {
+                filename: filename.clone(),
+                position: self.portrait_align,
+                scale: self.portrait_scale * 100.0,
+            });
 
         SaveData {
             state: EngineState::InDialogue(DialogueState {
@@ -304,6 +357,7 @@ impl NgalApp {
             image_params,
             preview_text: self.typewriter.visible_text(),
             background_path: self.current_bg_path.clone(),
+            note: String::new(),
         }
     }
 
@@ -314,12 +368,18 @@ impl NgalApp {
         match data.state {
             EngineState::InDialogue(diag) => {
                 self.current_label = diag.scene_id;
-                self.line_index = diag.cmd_index;
+                self.line_index = diag.cmd_index.min(self.parser.nodes.len());
             }
         }
 
         self.parser.variables = data.variables;
         self.current_bgm = data.bgm;
+        self.audio.play_bgm(None, self.config.bgm_volume);
+        self.waiting_input = false;
+        self.input_buffer.clear();
+        self.input_prompt.clear();
+        self.sleep_timer = 0.0;
+        self.auto_timer = 0.0;
 
         if let Some(bg) = &data.background {
             self.background = self.load_cached_texture(ctx, bg);

@@ -55,11 +55,23 @@ pub fn load_system_cjk_font(ctx: &Context) -> bool {
 pub fn apply_text_styles(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.text_styles = [
-        (TextStyle::Small, FontId::new(14.0, FontFamily::Proportional)),
+        (
+            TextStyle::Small,
+            FontId::new(14.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(18.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(20.0, FontFamily::Proportional)),
-        (TextStyle::Heading, FontId::new(32.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(16.0, FontFamily::Monospace)),
+        (
+            TextStyle::Button,
+            FontId::new(20.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Heading,
+            FontId::new(32.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(16.0, FontFamily::Monospace),
+        ),
     ]
     .into();
     ctx.set_style(style);

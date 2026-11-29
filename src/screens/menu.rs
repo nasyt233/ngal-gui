@@ -1,5 +1,9 @@
 use crate::app::{NgalApp, Screen};
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, UiBuilder, Vec2};
+use eframe::egui::{
+    self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, UiBuilder, Vec2,
+};
+
+const PANEL: Color32 = Color32::from_rgba_premultiplied(12, 16, 21, 232);
 
 #[derive(Clone, Copy)]
 enum MenuAction {
@@ -15,9 +19,11 @@ impl NgalApp {
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
-                let opacity_alpha = (self.config.menu_opacity * 255.0).clamp(10.0, 255.0) as u8;
-
-                // 1. 绘制背景及透明度遮罩
+                let (accent_r, accent_g, accent_b) = self.config.accent_color();
+                let accent = Color32::from_rgb(accent_r, accent_g, accent_b);
+                let dim = Color32::from_black_alpha(
+                    (self.config.menu_opacity * 185.0).clamp(20.0, 230.0) as u8,
+                );
                 if let Some(tex) = &self.background {
                     ui.painter().image(
                         tex.id(),
@@ -25,189 +31,187 @@ impl NgalApp {
                         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                         Color32::WHITE,
                     );
-                    ui.painter().rect_filled(
-                        rect,
-                        0.0,
-                        Color32::from_black_alpha((self.config.menu_opacity * 180.0) as u8),
-                    );
+                    ui.painter().rect_filled(rect, 0.0, dim);
                 } else {
-                    ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(16, 18, 30));
+                    ui.painter()
+                        .rect_filled(rect, 0.0, Color32::from_rgb(15, 18, 20));
                 }
 
-                // 辅助闭包：统一渲染标题与副标题
-                let draw_title = |ui: &mut egui::Ui, title_size: f32| {
+                let mut action = None;
+                let layout = self.game_config.menu_layout.clamp(1, 5);
+                let title = self.game_config.title.clone();
+                let draw_title = |ui: &mut egui::Ui, size: f32| {
                     ui.label(
-                        RichText::new(&self.game_config.title)
-                            .size(title_size)
+                        RichText::new(&title)
+                            .size(size)
                             .strong()
-                            .color(Color32::from_rgb(120, 220, 255)),
+                            .color(Color32::WHITE),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     ui.label(
-                        RichText::new("ngal视觉小说引擎")
-                            .size(16.0)
-                            .color(Color32::from_rgb(180, 200, 220)),
+                        RichText::new("视觉小说引擎")
+                            .size((size * 0.34).max(13.0))
+                            .color(Color32::from_gray(180)),
                     );
                 };
+                let render_buttons =
+                    |ui: &mut egui::Ui, width: f32, action: &mut Option<MenuAction>| {
+                        let width = width.min(ui.available_width()).max(180.0);
+                        for (index, (label, selected)) in [
+                            ("开始游戏", MenuAction::StartGame),
+                            ("读取存档", MenuAction::LoadGame),
+                            ("设置", MenuAction::Settings),
+                            ("退出", MenuAction::Exit),
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            let button = egui::Button::new(RichText::new(*label).size(17.0).color(
+                                if index == 0 {
+                                    Color32::from_rgb(18, 35, 31)
+                                } else {
+                                    Color32::from_gray(225)
+                                },
+                            ))
+                            .fill(if index == 0 {
+                                accent
+                            } else {
+                                Color32::from_rgba_premultiplied(30, 37, 42, 235)
+                            })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if index == 0 {
+                                    accent
+                                } else {
+                                    Color32::from_gray(75)
+                                },
+                            ));
+                            if ui.add_sized(Vec2::new(width, 44.0), button).clicked() {
+                                *action = Some(*selected);
+                            }
+                            if index < 3 {
+                                ui.add_space(8.0);
+                            }
+                        }
+                    };
 
-                // 辅助闭包：统一渲染菜单按钮组
-                let render_buttons = |ui: &mut egui::Ui, btn_w: f32, action: &mut Option<MenuAction>| {
-                    let btn_size = egui::vec2(btn_w, 46.0);
-                    if menu_button(ui, btn_size, "开始游戏") { *action = Some(MenuAction::StartGame); }
-                    ui.add_space(10.0);
-                    if menu_button(ui, btn_size, "读取存档") { *action = Some(MenuAction::LoadGame); }
-                    ui.add_space(10.0);
-                    if menu_button(ui, btn_size, "设置") { *action = Some(MenuAction::Settings); }
-                    ui.add_space(10.0);
-                    if menu_button(ui, btn_size, "退出") { *action = Some(MenuAction::Exit); }
-                };
-
-                let mut action: Option<MenuAction> = None;
-                let layout = self.game_config.menu_layout;
-
-                // 2. 根据布局方案渲染对应界面
                 match layout {
-                    // 方案 1: 经典居中
                     1 => {
-                        let line_y = rect.top() + rect.height() * 0.18;
-                        ui.painter().line_segment(
-                            [
-                                Pos2::new(rect.left() + rect.width() * 0.25, line_y),
-                                Pos2::new(rect.right() - rect.width() * 0.25, line_y),
-                            ],
-                            Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(60, 120, 180, opacity_alpha)),
-                        );
-
                         ui.vertical_centered(|ui| {
-                            ui.add_space(rect.height() * 0.22);
-                            draw_title(ui, 54.0);
-                            ui.add_space(56.0);
-                            render_buttons(ui, 240.0, &mut action);
+                            ui.add_space((rect.height() * 0.19).clamp(48.0, 180.0));
+                            draw_title(ui, (rect.width() * 0.045).clamp(30.0, 54.0));
+                            ui.add_space((rect.height() * 0.07).clamp(24.0, 56.0));
+                            render_buttons(ui, 260.0, &mut action);
                         });
-                    },
-
-                    // 方案 2: 左侧对齐
+                    }
                     2 => {
+                        let width = rect.width().min(520.0) * 0.62;
+                        let left = (rect.width() * 0.09).min(96.0);
+                        let top = (rect.height() * 0.18).min(150.0);
                         ui.allocate_new_ui(
                             UiBuilder::new().max_rect(Rect::from_min_size(
-                                Pos2::new(rect.left() + 90.0, rect.top() + 150.0),
-                                Vec2::new(400.0, 500.0),
+                                Pos2::new(rect.left() + left, rect.top() + top),
+                                Vec2::new(width, rect.height() - top - 32.0),
                             )),
                             |ui| {
-                                draw_title(ui, 48.0);
-                                ui.add_space(45.0);
-                                render_buttons(ui, 240.0, &mut action);
+                                draw_title(ui, (rect.width() * 0.04).clamp(28.0, 48.0));
+                                ui.add_space(38.0);
+                                render_buttons(ui, width.min(270.0), &mut action);
                             },
                         );
-                    },
-
-                    // 方案 3: 右侧悬浮
+                    }
                     3 => {
-                        let panel_width = 380.0;
+                        let panel_width =
+                            (rect.width() * 0.34).clamp(280.0, 420.0).min(rect.width());
                         let panel_rect = Rect::from_min_max(
                             Pos2::new(rect.right() - panel_width, rect.top()),
                             rect.max,
                         );
-                        ui.painter().rect_filled(panel_rect, 0.0, Color32::from_rgba_premultiplied(10, 14, 24, opacity_alpha));
-
+                        ui.painter().rect_filled(panel_rect, 0.0, PANEL);
                         ui.allocate_new_ui(
-                            UiBuilder::new().max_rect(panel_rect.shrink(35.0)),
+                            UiBuilder::new().max_rect(panel_rect.shrink(28.0)),
                             |ui| {
-                                ui.add_space(100.0);
-                                draw_title(ui, 38.0);
-                                ui.add_space(60.0);
-                                render_buttons(ui, 310.0, &mut action);
+                                ui.add_space((rect.height() * 0.12).min(100.0));
+                                draw_title(ui, (panel_width * 0.1).clamp(28.0, 40.0));
+                                ui.add_space(42.0);
+                                render_buttons(ui, ui.available_width(), &mut action);
                             },
                         );
-                    },
-
-                    // 方案 4: 下方横向
+                    }
                     4 => {
                         ui.vertical_centered(|ui| {
-                            ui.add_space(rect.height() * 0.28);
-                            draw_title(ui, 52.0);
+                            ui.add_space((rect.height() * 0.23).clamp(60.0, 200.0));
+                            draw_title(ui, (rect.width() * 0.043).clamp(30.0, 52.0));
                         });
-
-                        let bar_height = 85.0;
-                        let bar_rect = Rect::from_min_size(
+                        let bar_height = 78.0_f32.min(rect.height() * 0.2);
+                        let bar_rect = Rect::from_min_max(
                             Pos2::new(rect.left(), rect.bottom() - bar_height),
-                            Vec2::new(rect.width(), bar_height),
+                            rect.right_bottom(),
                         );
-                        ui.painter().rect_filled(bar_rect, 0.0, Color32::from_rgba_premultiplied(10, 14, 24, opacity_alpha));
-
+                        ui.painter().rect_filled(bar_rect, 0.0, PANEL);
                         ui.allocate_new_ui(
-                            UiBuilder::new().max_rect(bar_rect.shrink(18.0)),
+                            UiBuilder::new().max_rect(bar_rect.shrink(14.0)),
                             |ui| {
-                                ui.horizontal(|ui| {
-                                    let btn_w = 200.0;
-                                    let total_w = 4.0 * btn_w;
-                                    let spacing = (rect.width() - total_w).max(40.0) / 5.0;
-                                    ui.add_space(spacing);
-                                    render_buttons(ui, btn_w, &mut action);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    render_buttons(
+                                        ui,
+                                        ((ui.available_width() - 24.0) / 4.0).max(94.0),
+                                        &mut action,
+                                    );
                                 });
                             },
                         );
-                    },
-
-                    // 方案 5 / 默认: 中央卡片
+                    }
                     _ => {
-                        let card_size = Vec2::new(520.0, 420.0);
+                        let card_size = Vec2::new(
+                            rect.width().min(540.0) - 32.0,
+                            rect.height().min(470.0) - 32.0,
+                        );
                         let card_rect = Rect::from_center_size(rect.center(), card_size);
-                        ui.painter().rect_filled(card_rect, 12.0, Color32::from_rgba_premultiplied(18, 22, 38, opacity_alpha));
+                        ui.painter().rect_filled(card_rect, 8.0, PANEL);
                         ui.painter().rect_stroke(
                             card_rect,
-                            12.0,
-                            Stroke::new(1.5_f32, Color32::from_rgba_premultiplied(70, 130, 190, opacity_alpha)),
+                            8.0,
+                            Stroke::new(1.0_f32, accent.gamma_multiply(0.55)),
                             StrokeKind::Inside,
                         );
-
                         ui.allocate_new_ui(
-                            UiBuilder::new().max_rect(card_rect.shrink(30.0)),
+                            UiBuilder::new().max_rect(card_rect.shrink(28.0)),
                             |ui| {
                                 ui.vertical_centered(|ui| {
-                                    ui.add_space(10.0);
-                                    draw_title(ui, 38.0);
-                                    ui.add_space(35.0);
-                                    render_buttons(ui, 240.0, &mut action);
+                                    ui.add_space(8.0);
+                                    draw_title(ui, (card_size.x * 0.09).clamp(28.0, 40.0));
+                                    ui.add_space(30.0);
+                                    render_buttons(ui, 260.0, &mut action);
                                 });
                             },
                         );
                     }
                 }
 
-                // 3. 统一分发按钮触发的动作
-                if let Some(act) = action {
-                    match act {
+                if let Some(action) = action {
+                    match action {
                         MenuAction::StartGame => self.start_game(ctx),
                         MenuAction::LoadGame => {
                             self.last_screen = Screen::Menu;
                             self.screen = Screen::Load;
                             self.saveload_cache_dirty = true;
-                        },
+                        }
                         MenuAction::Settings => {
                             self.last_screen = Screen::Menu;
                             self.screen = Screen::Settings;
-                        },
-                        MenuAction::Exit => {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
+                        MenuAction::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                     }
                 }
-
-                // 4. 版本号标记（自动读取 Cargo.toml 版本）
-                let version_str = format!("v{}", env!("CARGO_PKG_VERSION"));
                 ui.painter().text(
-                    Pos2::new(rect.right() - 16.0, rect.bottom() - 12.0),
+                    rect.right_bottom() - Vec2::new(16.0, 12.0),
                     Align2::RIGHT_BOTTOM,
-                    version_str,
+                    format!("v{}", env!("CARGO_PKG_VERSION")),
                     FontId::proportional(12.0),
-                    Color32::from_gray(160),
+                    Color32::from_gray(150),
                 );
             });
     }
-}
-
-fn menu_button(ui: &mut egui::Ui, size: Vec2, text: &str) -> bool {
-    ui.add_sized(size, egui::Button::new(RichText::new(text).size(22.0)))
-        .clicked()
 }

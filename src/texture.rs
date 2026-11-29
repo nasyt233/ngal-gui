@@ -19,7 +19,13 @@ pub fn load_texture(ctx: &Context, path: &str) -> Option<TextureHandle> {
     load_texture_from_path(ctx, path)
 }
 
-pub fn load_thumbnail_texture(ctx: &egui::Context, path: &str, max_w: u32, max_h: u32) -> Option<egui::TextureHandle> {
+#[allow(dead_code)]
+pub fn load_thumbnail_texture(
+    ctx: &egui::Context,
+    path: &str,
+    max_w: u32,
+    max_h: u32,
+) -> Option<egui::TextureHandle> {
     let possible_paths = vec![
         path.to_string(),
         format!("assets/portraits/{}", path),
@@ -41,22 +47,29 @@ pub fn load_thumbnail_texture(ctx: &egui::Context, path: &str, max_w: u32, max_h
             return None;
         }
     };
-    
+
     let img = match image::open(&real_path) {
         Ok(img) => img,
         Err(err) => {
-            eprintln!("❌ [缩略图] 解码图片失败 [{}] -> 错误: {:?}", real_path, err);
+            eprintln!(
+                "❌ [缩略图] 解码图片失败 [{}] -> 错误: {:?}",
+                real_path, err
+            );
             return None;
         }
     };
 
-    let resized = img.thumbnail_exact(max_w, max_h); 
+    let resized = img.thumbnail_exact(max_w, max_h);
     let size = [resized.width() as usize, resized.height() as usize];
     let image_buffer = resized.to_rgba8();
     let pixels = image_buffer.as_flat_samples();
-    
+
     let color_image = egui::ColorImage::from_rgba_unmultiplied(size, pixels.as_slice());
-    Some(ctx.load_texture(format!("thumb_{}", real_path), color_image, egui::TextureOptions::default()))
+    Some(ctx.load_texture(
+        format!("thumb_{}", real_path),
+        color_image,
+        egui::TextureOptions::default(),
+    ))
 }
 
 fn load_texture_from_path(ctx: &Context, path: &str) -> Option<TextureHandle> {
@@ -75,7 +88,7 @@ fn load_texture_from_path(ctx: &Context, path: &str) -> Option<TextureHandle> {
 
     let (width, height) = img.dimensions();
     let max_dim = 1920;
-    
+
     let resized_img = if width > max_dim || height > max_dim {
         img.resize(max_dim, max_dim, image::imageops::FilterType::Triangle)
     } else {
@@ -85,7 +98,7 @@ fn load_texture_from_path(ctx: &Context, path: &str) -> Option<TextureHandle> {
     let rgba = resized_img.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     let pixels = rgba.as_flat_samples();
-    
+
     Some(ctx.load_texture(
         path,
         ColorImage::from_rgba_unmultiplied(size, pixels.as_slice()),

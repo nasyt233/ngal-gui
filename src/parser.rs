@@ -8,11 +8,11 @@ pub struct ScriptNode {
     pub text: Option<String>,
     pub bg_path: Option<String>,
     pub portrait_path: Option<String>,
-    pub portrait_pos: u8,   // 1: 左, 2: 中, 3: 右
+    pub portrait_pos: u8,    // 1: 左, 2: 中, 3: 右
     pub portrait_scale: f32, // 缩放比例，默认 1.0
     pub music_path: Option<String>,
     pub voice_path: Option<String>,
-    pub choices: Vec<(String, String)>, 
+    pub choices: Vec<(String, String)>,
     pub command_action: Option<CommandAction>,
 }
 
@@ -20,11 +20,25 @@ pub struct ScriptNode {
 #[allow(dead_code)]
 pub enum CommandAction {
     Sleep(f32),
-    Input { prompt: String, var_name: String },
-    SetVar { expr: String },
-    IfJump { condition: String, target_label: String },
-    Load { file: Option<String>, target_label: String },
+    Input {
+        prompt: String,
+        var_name: String,
+    },
+    SetVar {
+        expr: String,
+    },
+    IfJump {
+        condition: String,
+        target_label: String,
+    },
+    Load {
+        file: Option<String>,
+        target_label: String,
+    },
     End,
+    Video {
+        path: String,
+    },
 }
 
 pub struct StoryParser {
@@ -47,14 +61,13 @@ impl StoryParser {
         let mut nodes = Vec::new();
         let mut label_map = HashMap::new();
         let mut current_label = "welcome".to_string();
-        
+
         label_map.insert(current_label.clone(), 0);
-        
+
         let mut active_bg = None;
         let mut active_portrait = None;
         let mut active_portrait_pos = 2; // 默认居中
         let mut active_portrait_scale = 1.0;
-        let mut active_music = None;
 
         for line in content.lines() {
             let line = line.trim();
@@ -66,7 +79,8 @@ impl StoryParser {
                 &line[..idx]
             } else {
                 line
-            }.trim();
+            }
+            .trim();
 
             if clean_line.is_empty() {
                 continue;
@@ -75,14 +89,58 @@ impl StoryParser {
             // 1. 识别标签 [label_name]
             if clean_line.starts_with('[') && clean_line.ends_with(']') {
                 current_label = clean_line[1..clean_line.len() - 1].trim().to_string();
-                label_map.entry(current_label.clone()).or_insert(nodes.len());
+                label_map
+                    .entry(current_label.clone())
+                    .or_insert(nodes.len());
                 continue;
             }
 
-            label_map.entry(current_label.clone()).or_insert(nodes.len());
+            label_map
+                .entry(current_label.clone())
+                .or_insert(nodes.len());
 
             // 2. 指令解析
-            if clean_line.starts_with("bg:") {
+            if let Some(video) = clean_line.strip_prefix("video:") {
+                let video = video.trim();
+                if !video.is_empty() {
+                    let path = if std::path::Path::new(video).is_absolute()
+                        || video.starts_with("assets/")
+                    {
+                        video.to_owned()
+                    } else {
+                        format!("assets/videos/{video}")
+                    };
+                    nodes.push(ScriptNode {
+                        label: current_label.clone(),
+                        speaker: None,
+                        text: None,
+                        bg_path: active_bg.clone(),
+                        portrait_path: active_portrait.clone(),
+                        portrait_pos: active_portrait_pos,
+                        portrait_scale: active_portrait_scale,
+                        music_path: None,
+                        voice_path: None,
+                        choices: vec![],
+                        command_action: Some(CommandAction::Video { path }),
+                    });
+                }
+            } else if clean_line.starts_with("video:") && clean_line[6..].trim().is_empty() {
+                nodes.push(ScriptNode {
+                    label: current_label.clone(),
+                    speaker: None,
+                    text: None,
+                    bg_path: active_bg.clone(),
+                    portrait_path: active_portrait.clone(),
+                    portrait_pos: active_portrait_pos,
+                    portrait_scale: active_portrait_scale,
+                    music_path: None,
+                    voice_path: None,
+                    choices: vec![],
+                    command_action: Some(CommandAction::Video {
+                        path: String::new(),
+                    }),
+                });
+            } else if clean_line.starts_with("bg:") {
                 let val = clean_line[3..].trim();
                 active_bg = if val.is_empty() {
                     None
@@ -91,28 +149,37 @@ impl StoryParser {
                 };
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
-                    speaker: None, text: None,
+                    speaker: None,
+                    text: None,
                     bg_path: active_bg.clone().or_else(|| Some("".to_string())),
                     portrait_path: active_portrait.clone().or_else(|| Some("".to_string())),
                     portrait_pos: active_portrait_pos,
                     portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(),
+                    music_path: None,
                     voice_path: None,
-                    choices: vec![], command_action: None,
+                    choices: vec![],
+                    command_action: None,
                 });
             } else if clean_line.starts_with("music:") {
                 let val = clean_line[6..].trim();
-                active_music = if val.is_empty() { None } else { Some(format!("assets/music/{}", val)) };
+                // None means no command; an empty path explicitly stops the track.
+                let music = if val.is_empty() {
+                    String::new()
+                } else {
+                    format!("assets/music/{val}")
+                };
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
-                    speaker: None, text: None,
+                    speaker: None,
+                    text: None,
                     bg_path: active_bg.clone(),
                     portrait_path: active_portrait.clone(),
                     portrait_pos: active_portrait_pos,
                     portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(),
+                    music_path: Some(music),
                     voice_path: None,
-                    choices: vec![], command_action: None,
+                    choices: vec![],
+                    command_action: None,
                 });
             } else if clean_line.starts_with("img:") {
                 let val = clean_line[4..].trim();
@@ -133,23 +200,29 @@ impl StoryParser {
                 }
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
-                    speaker: None, text: None,
+                    speaker: None,
+                    text: None,
                     bg_path: active_bg.clone().or_else(|| Some("".to_string())),
                     portrait_path: active_portrait.clone().or_else(|| Some("".to_string())),
                     portrait_pos: active_portrait_pos,
                     portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(),
+                    music_path: None,
                     voice_path: None,
-                    choices: vec![], command_action: None,
+                    choices: vec![],
+                    command_action: None,
                 });
             } else if clean_line.starts_with("sleep:") {
                 let secs = clean_line[6..].trim().parse().unwrap_or(1.0);
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
-                    speaker: None, text: None,
-                    bg_path: active_bg.clone(), portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos, portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(), voice_path: None,
+                    speaker: None,
+                    text: None,
+                    bg_path: active_bg.clone(),
+                    portrait_path: active_portrait.clone(),
+                    portrait_pos: active_portrait_pos,
+                    portrait_scale: active_portrait_scale,
+                    music_path: None,
+                    voice_path: None,
                     choices: vec![],
                     command_action: Some(CommandAction::Sleep(secs)),
                 });
@@ -157,19 +230,29 @@ impl StoryParser {
                 let target_str = clean_line[5..].trim();
                 let (file, target_label) = if target_str.contains(".ng:") {
                     let parts: Vec<&str> = target_str.split(".ng:").collect();
-                    (Some(format!("assets/dialog/{}.ng", parts[0])), parts[1].to_string())
+                    (
+                        Some(format!("assets/dialog/{}.ng", parts[0])),
+                        parts[1].to_string(),
+                    )
                 } else if target_str.ends_with(".ng") {
-                    (Some(format!("assets/dialog/{}", target_str)), "welcome".to_string())
+                    (
+                        Some(format!("assets/dialog/{}", target_str)),
+                        "welcome".to_string(),
+                    )
                 } else {
                     (None, target_str.to_string())
                 };
 
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
-                    speaker: None, text: None,
-                    bg_path: active_bg.clone(), portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos, portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(), voice_path: None,
+                    speaker: None,
+                    text: None,
+                    bg_path: active_bg.clone(),
+                    portrait_path: active_portrait.clone(),
+                    portrait_pos: active_portrait_pos,
+                    portrait_scale: active_portrait_scale,
+                    music_path: None,
+                    voice_path: None,
                     choices: vec![],
                     command_action: Some(CommandAction::Load { file, target_label }),
                 });
@@ -186,9 +269,12 @@ impl StoryParser {
                     label: current_label.clone(),
                     speaker: Some("系统".to_string()),
                     text: Some("请选择你的行动：".to_string()),
-                    bg_path: active_bg.clone(), portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos, portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(), voice_path: None,
+                    bg_path: active_bg.clone(),
+                    portrait_path: active_portrait.clone(),
+                    portrait_pos: active_portrait_pos,
+                    portrait_scale: active_portrait_scale,
+                    music_path: None,
+                    voice_path: None,
                     choices,
                     command_action: None,
                 });
@@ -197,10 +283,14 @@ impl StoryParser {
                 if cond_target.len() == 2 {
                     nodes.push(ScriptNode {
                         label: current_label.clone(),
-                        speaker: None, text: None,
-                        bg_path: active_bg.clone(), portrait_path: active_portrait.clone(),
-                        portrait_pos: active_portrait_pos, portrait_scale: active_portrait_scale,
-                        music_path: active_music.clone(), voice_path: None,
+                        speaker: None,
+                        text: None,
+                        bg_path: active_bg.clone(),
+                        portrait_path: active_portrait.clone(),
+                        portrait_pos: active_portrait_pos,
+                        portrait_scale: active_portrait_scale,
+                        music_path: None,
+                        voice_path: None,
                         choices: vec![],
                         command_action: Some(CommandAction::IfJump {
                             condition: cond_target[0].trim().to_string(),
@@ -213,10 +303,14 @@ impl StoryParser {
                 if parts.len() == 2 {
                     nodes.push(ScriptNode {
                         label: current_label.clone(),
-                        speaker: None, text: None,
-                        bg_path: active_bg.clone(), portrait_path: active_portrait.clone(),
-                        portrait_pos: active_portrait_pos, portrait_scale: active_portrait_scale,
-                        music_path: active_music.clone(), voice_path: None,
+                        speaker: None,
+                        text: None,
+                        bg_path: active_bg.clone(),
+                        portrait_path: active_portrait.clone(),
+                        portrait_pos: active_portrait_pos,
+                        portrait_scale: active_portrait_scale,
+                        music_path: None,
+                        voice_path: None,
                         choices: vec![],
                         command_action: Some(CommandAction::Input {
                             prompt: parts[0].trim().to_string(),
@@ -227,22 +321,35 @@ impl StoryParser {
             } else if clean_line == "end" {
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
-                    speaker: None, text: None,
-                    bg_path: active_bg.clone(), portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos, portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(), voice_path: None,
+                    speaker: None,
+                    text: None,
+                    bg_path: active_bg.clone(),
+                    portrait_path: active_portrait.clone(),
+                    portrait_pos: active_portrait_pos,
+                    portrait_scale: active_portrait_scale,
+                    music_path: None,
+                    voice_path: None,
                     choices: vec![],
                     command_action: Some(CommandAction::End),
                 });
-            } else if clean_line.contains('=') || clean_line.contains('+') || clean_line.contains('-') || clean_line.contains('*') || clean_line.contains('/') {
+            } else if clean_line.split_once('=').is_some_and(|(name, _)| {
+                let name = name.trim();
+                !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+            }) {
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
-                    speaker: None, text: None,
-                    bg_path: active_bg.clone(), portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos, portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(), voice_path: None,
+                    speaker: None,
+                    text: None,
+                    bg_path: active_bg.clone(),
+                    portrait_path: active_portrait.clone(),
+                    portrait_pos: active_portrait_pos,
+                    portrait_scale: active_portrait_scale,
+                    music_path: None,
+                    voice_path: None,
                     choices: vec![],
-                    command_action: Some(CommandAction::SetVar { expr: clean_line.to_string() }),
+                    command_action: Some(CommandAction::SetVar {
+                        expr: clean_line.to_string(),
+                    }),
                 });
             } else {
                 let mut speaker = None;
@@ -254,15 +361,25 @@ impl StoryParser {
                     if !possible_speaker.contains('\\') && !possible_speaker.contains('/') {
                         speaker = Some(possible_speaker.trim().to_string());
                         let rest = &clean_line[idx + 1..];
-                        
-                        if let Some(v_idx) = rest.find(':') {
-                            text = rest[..v_idx].trim().to_string();
-                            let v_file = rest[v_idx + 1..].trim();
-                            if !v_file.is_empty() {
-                                voice_path = Some(format!("assets/voices/{}", v_file));
+
+                        text = rest.trim().to_owned();
+                        if let Some((dialogue, file)) = rest.rsplit_once(':') {
+                            let file = file.trim();
+                            let extension = std::path::Path::new(file)
+                                .extension()
+                                .and_then(|ext| ext.to_str());
+                            if file.is_empty()
+                                || extension.is_some_and(|ext| {
+                                    ["mp3", "wav", "ogg", "flac"]
+                                        .iter()
+                                        .any(|format| ext.eq_ignore_ascii_case(format))
+                                })
+                            {
+                                text = dialogue.trim().to_owned();
+                                if !file.is_empty() {
+                                    voice_path = Some(format!("assets/voices/{file}"));
+                                }
                             }
-                        } else {
-                            text = rest.trim().to_string();
                         }
                     }
                 }
@@ -275,7 +392,7 @@ impl StoryParser {
                     portrait_path: active_portrait.clone(),
                     portrait_pos: active_portrait_pos,
                     portrait_scale: active_portrait_scale,
-                    music_path: active_music.clone(),
+                    music_path: None,
                     voice_path,
                     choices: vec![],
                     command_action: None,
@@ -288,5 +405,50 @@ impl StoryParser {
             label_map,
             variables: HashMap::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StoryParser;
+
+    #[test]
+    fn video_command_resolves_the_video_asset_path() {
+        let story = StoryParser::parse_content("video:opening.mp4");
+        match story.nodes[0].command_action.as_ref() {
+            Some(super::CommandAction::Video { path }) => {
+                assert_eq!(path, "assets/videos/opening.mp4")
+            }
+            _ => panic!("expected a video command"),
+        }
+    }
+
+    #[test]
+    fn music_commands_distinguish_play_stop_and_no_change() {
+        let story = StoryParser::parse_content(
+            "music: theme.mp3\n[branch]\n角色:对白\nmusic:   # stop\n角色:安静",
+        );
+        assert_eq!(
+            story.nodes[0].music_path.as_deref(),
+            Some("assets/music/theme.mp3")
+        );
+        assert_eq!(story.nodes[story.label_map["branch"]].music_path, None);
+        assert_eq!(story.nodes[2].music_path.as_deref(), Some(""));
+        assert_eq!(story.nodes[3].music_path, None);
+    }
+
+    #[test]
+    fn voice_suffix_supports_subdirectories_and_keeps_dialogue_colons() {
+        let story = StoryParser::parse_content(
+            "角色:时间: 12:30:chapter-1/hello.MP3\n角色:时间: 12:31\n角色:一加一是 1+1=2",
+        );
+        assert_eq!(story.nodes[0].text.as_deref(), Some("时间: 12:30"));
+        assert_eq!(
+            story.nodes[0].voice_path.as_deref(),
+            Some("assets/voices/chapter-1/hello.MP3")
+        );
+        assert_eq!(story.nodes[1].text.as_deref(), Some("时间: 12:31"));
+        assert_eq!(story.nodes[1].voice_path, None);
+        assert_eq!(story.nodes[2].text.as_deref(), Some("一加一是 1+1=2"));
     }
 }
