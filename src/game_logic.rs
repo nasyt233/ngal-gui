@@ -1,6 +1,6 @@
-use crate::app::NgalApp;
-use crate::parser::{CommandAction, StoryParser};
-use crate::save::{DialogueState, EngineState, ImageParams, SaveData};
+use crate::app::{DisplayImage, NgalApp};
+use crate::parser::{CommandAction, StoryParser, VisualImage};
+use crate::save::{DialogueState, EngineState, SaveData};
 use crate::texture::load_texture;
 use eframe::egui;
 
@@ -14,8 +14,8 @@ impl NgalApp {
         self.line_index = 0;
         self.history.clear();
         self.parser.variables.clear();
-        self.portrait = None;
-        self.current_portrait_path = None;
+        self.portraits = Default::default();
+        self.head = None;
         self.current_bgm = self.game_config.get_bgm_path();
 
         let default_bg = self.game_config.get_background_path();
@@ -49,28 +49,21 @@ impl NgalApp {
                 }
             }
 
-            // 2. 立绘处理
-            if let Some(port) = &node.portrait_path {
-                if port.is_empty() {
-                    self.portrait = None;
-                    self.current_portrait_path = None;
-                } else if self.current_portrait_path.as_deref() != Some(port) {
-                    self.portrait = self.load_cached_texture(ctx, port);
-                    self.current_portrait_path = Some(port.clone());
-                }
-                self.portrait_align = node.portrait_pos;
-                self.portrait_scale = node.portrait_scale;
-            }
-
             // 处理指令
             if let Some(cmd) = &node.command_action {
                 match cmd {
+                    CommandAction::Portrait { slot, image } => {
+                        self.portraits[*slot] = self.load_display_image(ctx, image.clone());
+                    }
+                    CommandAction::ClearPortraits => self.portraits = Default::default(),
+                    CommandAction::Head(image) => {
+                        self.head = self.load_display_image(ctx, image.clone())
+                    }
                     CommandAction::Load { file, target_label } => {
                         if let Some(fpath) = file {
                             self.current_script_file = fpath.clone();
                             self.parser = StoryParser::load_from_file(fpath);
                             self.current_bg_path = None;
-                            self.current_portrait_path = None;
                         }
                         if !target_label.is_empty() {
                             self.current_label = target_label.clone();
@@ -132,8 +125,8 @@ impl NgalApp {
                         let default_bg_path = self.game_config.get_background_path();
                         self.background = self.load_cached_texture(ctx, &default_bg_path);
                         self.current_bg_path = Some(default_bg_path);
-                        self.portrait = None;
-                        self.current_portrait_path = None;
+                        self.portraits = Default::default();
+                        self.head = None;
                         self.current_bgm = None;
                         self.audio.stop_voice();
                         self.history.clear();
@@ -166,6 +159,17 @@ impl NgalApp {
         }
     }
 
+    fn load_display_image(
+        &mut self,
+        ctx: &egui::Context,
+        image: Option<VisualImage>,
+    ) -> Option<DisplayImage> {
+        image.map(|image| DisplayImage {
+            texture: self.load_cached_texture(ctx, &image.path),
+            image,
+        })
+    }
+
     /// 按需懒加载纹理器
     pub fn load_cached_texture(
         &mut self,
@@ -181,9 +185,8 @@ impl NgalApp {
 
         if self.texture_cache.len() >= 15 {
             let current_bg = self.current_bg_path.clone();
-            let current_port = self.current_portrait_path.clone();
             self.texture_cache
-                .retain(|k, _| Some(k.clone()) == current_bg || Some(k.clone()) == current_port);
+                .retain(|k, _| Some(k) == current_bg.as_ref());
         }
 
         if let Some(tex) = load_texture(ctx, path) {
@@ -330,15 +333,6 @@ impl NgalApp {
     }
 
     pub fn create_save_data(&self) -> SaveData {
-        let image_params = self
-            .current_portrait_path
-            .as_ref()
-            .map(|filename| ImageParams {
-                filename: filename.clone(),
-                position: self.portrait_align,
-                scale: self.portrait_scale * 100.0,
-            });
-
         SaveData {
             state: EngineState::InDialogue(DialogueState {
                 scene_id: self.current_label.clone(),
@@ -346,12 +340,18 @@ impl NgalApp {
             }),
             menu_selected: 0,
             variables: self.parser.variables.clone(),
-            current_image: self.current_portrait_path.clone(),
+            current_image: None,
             timestamp: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             current_file: self.current_script_file.clone(),
             background: self.current_bg_path.clone(),
             bgm: self.current_bgm.clone(),
-            image_params,
+            image_params: None,
+            portraits: Some(
+                self.portraits
+                    .each_ref()
+                    .map(|slot| slot.as_ref().map(|image| image.image.clone())),
+            ),
+            head: self.head.as_ref().map(|image| image.image.clone()),
             preview_text: self.typewriter.visible_text(),
             background_path: self.current_bg_path.clone(),
             note: String::new(),
@@ -386,17 +386,28 @@ impl NgalApp {
             self.current_bg_path = None;
         }
 
-        if let Some(port) = &data.current_image {
-            self.portrait = self.load_cached_texture(ctx, port);
-            self.current_portrait_path = Some(port.clone());
-            if let Some(params) = data.image_params {
-                self.portrait_align = params.position;
-                self.portrait_scale = params.scale / 100.0;
+        let portraits = data.portraits.unwrap_or_else(|| {
+            let mut slots = [None, None, None, None, None];
+            if let Some(path) = data.current_image {
+                let (slot, scale) = data.image_params.map_or((2, 1.0), |params| {
+                    let slot = match params.position {
+                        1 => 1,
+                        3 => 3,
+                        _ => 2,
+                    };
+                    (slot, (params.scale / 100.0).clamp(0.0, 3.0))
+                });
+                slots[slot] = Some(VisualImage {
+                    path,
+                    scale,
+                    opacity: 1.0,
+                    flip: false,
+                });
             }
-        } else {
-            self.portrait = None;
-            self.current_portrait_path = None;
-        }
+            slots
+        });
+        self.portraits = portraits.map(|image| self.load_display_image(ctx, image));
+        self.head = self.load_display_image(ctx, data.head);
 
         self.execute_node(ctx);
         self.screen = crate::app::Screen::Game;

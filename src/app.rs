@@ -1,11 +1,11 @@
 use crate::config::{Config, GameConfig, GAME_CONFIG_PATH};
 use crate::fonts::{apply_text_styles, load_system_cjk_font};
-use crate::parser::StoryParser;
+use crate::parser::{StoryParser, VisualImage, PORTRAIT_SLOTS};
 use crate::save::SaveData;
 use crate::texture::load_texture;
 use crate::typewriter::Typewriter;
 use crate::utils::ensure_asset_structure;
-use eframe::egui::{self, Pos2};
+use eframe::egui;
 use std::collections::HashMap;
 
 #[derive(PartialEq, Clone, Copy)]
@@ -18,16 +18,22 @@ pub enum Screen {
     Load,
 }
 
+#[derive(Clone)]
+pub(crate) struct DisplayImage {
+    pub image: VisualImage,
+    pub texture: Option<egui::TextureHandle>,
+}
+
 pub struct NgalApp {
+    pub(crate) portraits: [Option<DisplayImage>; PORTRAIT_SLOTS],
+    pub(crate) head: Option<DisplayImage>,
     pub(crate) screen: Screen,
     pub last_screen: Screen,
     pub(crate) config: Config,
     pub(crate) game_config: GameConfig,
     pub(crate) config_path: String,
     pub(crate) background: Option<egui::TextureHandle>,
-    pub(crate) portrait: Option<egui::TextureHandle>,
     pub(crate) current_bg_path: Option<String>,
-    pub(crate) current_portrait_path: Option<String>,
     pub(crate) current_script_file: String,
     pub(crate) current_label: String,
     pub(crate) current_bgm: Option<String>,
@@ -40,10 +46,6 @@ pub struct NgalApp {
     pub(crate) save_thumb_cache: HashMap<usize, Option<egui::TextureHandle>>,
     pub(crate) saveload_cache_dirty: bool,
     pub(crate) save_notice: Option<(String, f32)>,
-    #[allow(dead_code)]
-    pub(crate) portrait_pos: Pos2,
-    pub(crate) portrait_scale: f32,
-    pub(crate) portrait_align: u8,
     pub(crate) hide_ui: bool,
     pub(crate) speaker: String,
     pub(crate) typewriter: Typewriter,
@@ -97,8 +99,9 @@ impl NgalApp {
             game_config,
             config_path,
             background: default_bg,
+            portraits: Default::default(),
+            head: None,
             current_bg_path: Some(default_bg_path),
-            current_portrait_path: None,
             current_script_file: script_path,
             current_label: "index".to_string(),
             current_bgm: None,
@@ -111,10 +114,6 @@ impl NgalApp {
             save_thumb_cache: HashMap::new(),
             saveload_cache_dirty: true,
             save_notice: None,
-            portrait: None,
-            portrait_pos: Pos2::new(0.5, 0.85),
-            portrait_scale: 0.5,
-            portrait_align: 2,
             hide_ui: false,
             speaker: "".to_owned(),
             typewriter: Typewriter::new("", speed),

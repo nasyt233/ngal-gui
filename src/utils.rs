@@ -18,17 +18,17 @@ impl NgalApp {
             let node = &self.parser.nodes[i];
             let mut paths_to_check = Vec::new();
 
-            if let Some(ref text) = node.text {
-                if let Some(value) = text.strip_prefix("bg:") {
-                    let path = format!("assets/portraits/{}", value.trim());
-                    paths_to_check.push(path);
-                } else if let Some(value) = text.strip_prefix("img:") {
-                    let parts: Vec<&str> = value.split(':').collect();
-                    if !parts.is_empty() && !parts[0].is_empty() {
-                        let path = format!("assets/portraits/{}", parts[0].trim());
-                        paths_to_check.push(path);
-                    }
+            if let Some(crate::parser::CommandAction::Portrait { image, .. }) =
+                node.command_action.as_ref()
+            {
+                if let Some(image) = image {
+                    paths_to_check.push(image.path.clone());
                 }
+            }
+            if let Some(crate::parser::CommandAction::Head(Some(image))) =
+                node.command_action.as_ref()
+            {
+                paths_to_check.push(image.path.clone());
             }
 
             for path in paths_to_check {
@@ -163,7 +163,8 @@ load:index
 name = 嘉豪
 bg:bg.png
 music:bg.mp3
-img:logo.png:2:50%
+img:logo.png:3:50%
+head:logo.png:80%
 系统:欢迎来到 ngal 引擎！
 系统:按回车键，等待2秒
 sleep:2

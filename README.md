@@ -28,7 +28,7 @@ Windows 版会把程序所在目录作为工作目录，首次运行会在旁边
 
 默认示例在 [`assets/dialog/dialogue.ng`](assets/dialog/dialogue.ng)，完整语法和资源说明见根目录 [`剧情编写教程.md`](剧情编写教程.md)。
 
-剧本支持标签跳转、角色台词、变量、玩家输入、分支选项、条件判断、背景与立绘切换、BGM、语音、等待和视频。
+剧本支持标签跳转、角色台词、变量、玩家输入、分支选项、条件判断、背景与立绘切换、最多 5 个同屏立绘、圆形头像、BGM、语音、等待和视频。
 
 ## 资源目录
 
@@ -48,6 +48,20 @@ Windows 版会把程序所在目录作为工作目录，首次运行会在旁边
 - 支持 MP3、WAV、Ogg Vorbis、FLAC 音频格式；BGM 和语音音量可在游戏设置中分别调节。
 - `video:opening.mp4` 播放 `assets/videos/opening.mp4`。播放完成后自动继续剧情；点击“跳过视频”后还需再次确认。
 - 视频画面需要系统安装 FFmpeg（Windows 可把 `ffmpeg.exe` 放在 `ngal-gui.exe` 同目录，或加入 PATH）。Debian/Ubuntu 从源码构建还需 `pkg-config` 与 `libasound2-dev`。
+
+## 画面指令速查
+
+```text
+img:characters/a.png:1:90%           # 第 1 个槽位（左 10%）
+img:characters/b.png:2:90%:80%       # 第 2 个槽位，80% 不透明度
+img:characters/c.png:3:90%:60%:flip  # 中间槽位，60% 不透明度并镜像
+img:2                                 # 关闭第 2 个槽位
+img:                                  # 关闭全部立绘
+head:characters/a_face.png:100%      # 名字牌旁的圆形头像
+head:                                 # 关闭头像
+```
+
+五个立绘槽位按屏幕宽度均匀排列，相邻中心间隔 20%。完整参数说明见 [`剧情编写教程.md`](剧情编写教程.md)。
 
 ## 游戏内操作
 

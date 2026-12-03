@@ -96,47 +96,33 @@ impl NgalApp {
                         .rect_filled(screen, 0.0, Color32::from_rgb(18, 18, 28));
                 }
 
-                // 2. 立绘层（优化：等比缩放 + 底部精准锚定在对话框上方）
-                if let Some(tex) = &self.portrait {
-                    let tex_size = tex.size_vec2();
-                    // 核心优化：以屏幕高度的 80% 为基准进行等比缩放，避免巨幅图片溢出
-                    let target_height = screen.height() * 0.80 * self.portrait_scale;
-                    let aspect = if tex_size.y > 0.0 {
-                        tex_size.x / tex_size.y
-                    } else {
-                        0.5
+                let bottom = if self.hide_ui {
+                    screen.bottom()
+                } else {
+                    screen.bottom() - screen.height() * 0.22 - 15.0
+                };
+                for (index, portrait) in self.portraits.iter().enumerate() {
+                    let Some(image) = portrait else { continue };
+                    let Some(texture) = &image.texture else {
+                        continue;
                     };
-                    let scaled_height = target_height;
-                    let scaled_width = target_height * aspect;
-
-                    let ratio_x = match self.portrait_align {
-                        1 => 0.25,
-                        3 => 0.75,
-                        _ => 0.5,
-                    };
-                    let center_x = screen.left() + screen.width() * ratio_x;
-
-                    // 如果显示对话框，立绘底部对齐对话框上方；隐藏UI时对齐屏幕底端
-                    let bottom_y = if !self.hide_ui {
-                        let dialog_box_height = screen.height() * 0.22;
-                        screen.bottom() - dialog_box_height - 15.0
-                    } else {
-                        screen.bottom()
-                    };
-
-                    let min_x = center_x - scaled_width / 2.0;
-                    let max_x = center_x + scaled_width / 2.0;
-                    let min_y = bottom_y - scaled_height;
-                    let max_y = bottom_y;
-
-                    let portrait_rect =
-                        Rect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y));
-
+                    let height = screen.height() * 0.8 * image.image.scale;
+                    let size = texture.size_vec2();
+                    let center_x = screen.left()
+                        + screen.width() * (index as f32 + 0.5) / self.portraits.len() as f32;
+                    let rect = Rect::from_center_size(
+                        Pos2::new(center_x, bottom - height / 2.0),
+                        Vec2::new(height * size.x / size.y, height),
+                    );
+                    let mut uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                    if image.image.flip {
+                        std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+                    }
                     ui.painter().image(
-                        tex.id(),
-                        portrait_rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
+                        texture.id(),
+                        rect,
+                        uv,
+                        Color32::WHITE.gamma_multiply(image.image.opacity),
                     );
                 }
 

@@ -1,5 +1,70 @@
 use std::collections::HashMap;
 
+pub const PORTRAIT_SLOTS: usize = 5;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct VisualImage {
+    pub path: String,
+    pub scale: f32,
+    pub opacity: f32,
+    pub flip: bool,
+}
+
+fn percent(value: Option<&str>, default: f32, max: f32) -> f32 {
+    value
+        .and_then(|s| s.trim().trim_end_matches('%').parse::<f32>().ok())
+        .filter(|n| n.is_finite() && (0.0..=max).contains(n))
+        .map_or(default, |n| n / 100.0)
+}
+
+fn visual_command(line: &str) -> Option<CommandAction> {
+    let (kind, args) = line.split_once(':')?;
+    if !matches!(kind, "img" | "head") {
+        return None;
+    }
+    let mut fields = args.split(':').map(str::trim);
+    let filename = fields.next().unwrap_or_default();
+    let slot = |value: &str| {
+        value
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=PORTRAIT_SLOTS).contains(n))
+            .map(|n| n - 1)
+    };
+    if kind == "img" {
+        if filename.is_empty() {
+            return Some(CommandAction::ClearPortraits);
+        }
+        if let Some(slot) = slot(filename).filter(|_| fields.clone().next().is_none()) {
+            return Some(CommandAction::Portrait { slot, image: None });
+        }
+    } else if filename.is_empty() {
+        return Some(CommandAction::Head(None));
+    }
+    // 槽位可选：`img:file.png:70%` 应把 70% 当作比例而不是槽位。
+    let mut index = 0;
+    if kind == "img" {
+        index = 2;
+        if let Some(candidate) = fields.clone().next() {
+            if let Some(parsed) = slot(candidate) {
+                index = parsed;
+                fields.next();
+            }
+        }
+    }
+    let image = Some(VisualImage {
+        path: format!("assets/portraits/{filename}"),
+        scale: percent(fields.next(), 1.0, 300.0),
+        opacity: percent(fields.next(), 1.0, 100.0),
+        flip: fields.next() == Some("flip"),
+    });
+    Some(if kind == "img" {
+        CommandAction::Portrait { slot: index, image }
+    } else {
+        CommandAction::Head(image)
+    })
+}
+
 #[derive(Clone)]
 #[allow(dead_code)]
 pub struct ScriptNode {
@@ -7,9 +72,7 @@ pub struct ScriptNode {
     pub speaker: Option<String>,
     pub text: Option<String>,
     pub bg_path: Option<String>,
-    pub portrait_path: Option<String>,
-    pub portrait_pos: u8,    // 1: 左, 2: 中, 3: 右
-    pub portrait_scale: f32, // 缩放比例，默认 1.0
+
     pub music_path: Option<String>,
     pub voice_path: Option<String>,
     pub choices: Vec<(String, String)>,
@@ -19,6 +82,12 @@ pub struct ScriptNode {
 #[derive(Clone)]
 #[allow(dead_code)]
 pub enum CommandAction {
+    Portrait {
+        slot: usize,
+        image: Option<VisualImage>,
+    },
+    ClearPortraits,
+    Head(Option<VisualImage>),
     Sleep(f32),
     Input {
         prompt: String,
@@ -65,9 +134,6 @@ impl StoryParser {
         label_map.insert(current_label.clone(), 0);
 
         let mut active_bg = None;
-        let mut active_portrait = None;
-        let mut active_portrait_pos = 2; // 默认居中
-        let mut active_portrait_scale = 1.0;
 
         for line in content.lines() {
             let line = line.trim();
@@ -115,9 +181,7 @@ impl StoryParser {
                         speaker: None,
                         text: None,
                         bg_path: active_bg.clone(),
-                        portrait_path: active_portrait.clone(),
-                        portrait_pos: active_portrait_pos,
-                        portrait_scale: active_portrait_scale,
+
                         music_path: None,
                         voice_path: None,
                         choices: vec![],
@@ -130,9 +194,7 @@ impl StoryParser {
                     speaker: None,
                     text: None,
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path: None,
                     choices: vec![],
@@ -152,9 +214,7 @@ impl StoryParser {
                     speaker: None,
                     text: None,
                     bg_path: active_bg.clone().or_else(|| Some("".to_string())),
-                    portrait_path: active_portrait.clone().or_else(|| Some("".to_string())),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path: None,
                     choices: vec![],
@@ -173,43 +233,22 @@ impl StoryParser {
                     speaker: None,
                     text: None,
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: Some(music),
                     voice_path: None,
                     choices: vec![],
                     command_action: None,
                 });
-            } else if clean_line.starts_with("img:") {
-                let val = clean_line[4..].trim();
-                if val.is_empty() {
-                    active_portrait = None;
-                } else {
-                    let parts: Vec<&str> = val.split(':').collect();
-                    active_portrait = Some(format!("assets/portraits/{}", parts[0]));
-                    if parts.len() > 1 {
-                        active_portrait_pos = parts[1].parse().unwrap_or(2);
-                    }
-                    if parts.len() > 2 {
-                        let scale_str = parts[2].trim_end_matches('%');
-                        if let Ok(s) = scale_str.parse::<f32>() {
-                            active_portrait_scale = s / 100.0;
-                        }
-                    }
-                }
+            } else if let Some(action) = visual_command(clean_line) {
                 nodes.push(ScriptNode {
                     label: current_label.clone(),
                     speaker: None,
                     text: None,
-                    bg_path: active_bg.clone().or_else(|| Some("".to_string())),
-                    portrait_path: active_portrait.clone().or_else(|| Some("".to_string())),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+                    bg_path: None,
                     music_path: None,
                     voice_path: None,
                     choices: vec![],
-                    command_action: None,
+                    command_action: Some(action),
                 });
             } else if clean_line.starts_with("sleep:") {
                 let secs = clean_line[6..].trim().parse().unwrap_or(1.0);
@@ -218,9 +257,7 @@ impl StoryParser {
                     speaker: None,
                     text: None,
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path: None,
                     choices: vec![],
@@ -248,9 +285,7 @@ impl StoryParser {
                     speaker: None,
                     text: None,
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path: None,
                     choices: vec![],
@@ -270,9 +305,7 @@ impl StoryParser {
                     speaker: Some("系统".to_string()),
                     text: Some("请选择你的行动：".to_string()),
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path: None,
                     choices,
@@ -286,9 +319,7 @@ impl StoryParser {
                         speaker: None,
                         text: None,
                         bg_path: active_bg.clone(),
-                        portrait_path: active_portrait.clone(),
-                        portrait_pos: active_portrait_pos,
-                        portrait_scale: active_portrait_scale,
+
                         music_path: None,
                         voice_path: None,
                         choices: vec![],
@@ -306,9 +337,7 @@ impl StoryParser {
                         speaker: None,
                         text: None,
                         bg_path: active_bg.clone(),
-                        portrait_path: active_portrait.clone(),
-                        portrait_pos: active_portrait_pos,
-                        portrait_scale: active_portrait_scale,
+
                         music_path: None,
                         voice_path: None,
                         choices: vec![],
@@ -324,9 +353,7 @@ impl StoryParser {
                     speaker: None,
                     text: None,
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path: None,
                     choices: vec![],
@@ -341,9 +368,7 @@ impl StoryParser {
                     speaker: None,
                     text: None,
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path: None,
                     choices: vec![],
@@ -389,9 +414,7 @@ impl StoryParser {
                     speaker,
                     text: Some(text),
                     bg_path: active_bg.clone(),
-                    portrait_path: active_portrait.clone(),
-                    portrait_pos: active_portrait_pos,
-                    portrait_scale: active_portrait_scale,
+
                     music_path: None,
                     voice_path,
                     choices: vec![],
@@ -435,6 +458,93 @@ mod tests {
         assert_eq!(story.nodes[story.label_map["branch"]].music_path, None);
         assert_eq!(story.nodes[2].music_path.as_deref(), Some(""));
         assert_eq!(story.nodes[3].music_path, None);
+    }
+
+    #[test]
+    fn visual_commands_place_and_clear_five_portrait_slots() {
+        use super::CommandAction::*;
+        let story = StoryParser::parse_content(
+            "img:a.png:1\nimg:b.png:2:80%\nimg:3\nimg:5\nimg:\nhead:h.png:60%",
+        );
+        match story.nodes[0].command_action.as_ref() {
+            Some(Portrait { slot, image }) => {
+                assert_eq!(*slot, 0);
+                let image = image.as_ref().expect("image");
+                assert_eq!(image.path, "assets/portraits/a.png");
+                assert!((image.scale - 1.0).abs() < 0.001);
+                assert!(!image.flip);
+            }
+            _ => panic!("expected portrait"),
+        }
+        match story.nodes[1].command_action.as_ref() {
+            Some(Portrait { slot, image }) => {
+                assert_eq!(*slot, 1);
+                assert!((image.as_ref().unwrap().scale - 0.8).abs() < 0.001);
+            }
+            _ => panic!("expected portrait"),
+        }
+        assert!(matches!(
+            story.nodes[2].command_action,
+            Some(Portrait {
+                slot: 2,
+                image: None
+            })
+        ));
+        assert!(matches!(
+            story.nodes[3].command_action,
+            Some(Portrait {
+                slot: 4,
+                image: None
+            })
+        ));
+        assert!(matches!(
+            story.nodes[4].command_action,
+            Some(ClearPortraits)
+        ));
+        match story.nodes[5].command_action.as_ref() {
+            Some(Head(image)) => {
+                let image = image.as_ref().expect("head image");
+                assert_eq!(image.path, "assets/portraits/h.png");
+                assert!((image.scale - 0.6).abs() < 0.001);
+            }
+            _ => panic!("expected head"),
+        }
+    }
+
+    #[test]
+    fn visual_commands_support_opacity_and_flip() {
+        use super::CommandAction::*;
+        let story = StoryParser::parse_content("img:x.png:4:120%:45%:flip");
+        match story.nodes[0].command_action.as_ref() {
+            Some(Portrait { slot, image }) => {
+                assert_eq!(*slot, 3);
+                let image = image.as_ref().unwrap();
+                assert!((image.scale - 1.2).abs() < 0.001);
+                assert!((image.opacity - 0.45).abs() < 0.001);
+                assert!(image.flip);
+            }
+            _ => panic!("expected portrait"),
+        }
+    }
+
+    #[test]
+    fn portrait_scale_without_explicit_slot_stays_centered() {
+        use super::CommandAction::*;
+        let story = StoryParser::parse_content("img:x.png:70%");
+        match story.nodes[0].command_action.as_ref() {
+            Some(Portrait { slot, image }) => {
+                assert_eq!(*slot, 2);
+                assert!((image.as_ref().unwrap().scale - 0.7).abs() < 0.001);
+            }
+            _ => panic!("expected portrait"),
+        }
+    }
+
+    #[test]
+    fn empty_head_command_clears_avatar() {
+        use super::CommandAction::*;
+        let story = StoryParser::parse_content("head:");
+        assert!(matches!(story.nodes[0].command_action, Some(Head(None))));
     }
 
     #[test]

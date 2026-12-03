@@ -126,13 +126,52 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     // ==========================================
     let box_height = screen.height() * 0.22;
     let margin = 20.0;
-    let dialog_rect = Rect::from_min_max(
+    let mut dialog_rect = Rect::from_min_max(
         Pos2::new(
             screen.left() + margin,
             screen.bottom() - box_height - margin,
         ),
         Pos2::new(screen.right() - margin, screen.bottom() - margin),
     );
+
+    let name_x = dialog_rect.left();
+    if let Some((head, texture)) = app
+        .head
+        .as_ref()
+        .and_then(|head| head.texture.as_ref().map(|texture| (&head.image, texture)))
+    {
+        let diameter = (box_height * 0.75 * head.scale)
+            .min(box_height)
+            .min(dialog_rect.width() * 0.2);
+        if diameter > 0.0 && head.opacity > 0.0 {
+            let radius = diameter / 2.0;
+            let center = Pos2::new(name_x + radius, dialog_rect.center().y);
+            let size = texture.size_vec2();
+            let crop = Vec2::splat(size.x.min(size.y)) / size;
+            let mut mesh = egui::Mesh::with_texture(texture.id());
+            let tint = Color32::WHITE.gamma_multiply(head.opacity);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: center,
+                uv: Pos2::new(0.5, 0.5),
+                color: tint,
+            });
+            for index in 0..=48 {
+                let angle = std::f32::consts::TAU * index as f32 / 48.0;
+                let direction = Vec2::angled(angle);
+                let x = if head.flip { -direction.x } else { direction.x };
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: center + direction * radius,
+                    uv: Pos2::new(0.5 + x * crop.x / 2.0, 0.5 + direction.y * crop.y / 2.0),
+                    color: tint,
+                });
+                if index > 0 {
+                    mesh.add_triangle(0, index, index + 1);
+                }
+            }
+            ui.painter().add(egui::Shape::mesh(mesh));
+            dialog_rect.min.x += diameter + 10.0;
+        }
+    }
 
     // 角色名字
     if !app.speaker.is_empty() {
@@ -144,7 +183,7 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         );
         let padding = 16.0;
         let name_size = Vec2::new(galley.size().x + padding * 2.0, galley.size().y + 10.0);
-        let name_pos = Pos2::new(dialog_rect.left(), dialog_rect.top() - name_size.y - 6.0);
+        let name_pos = Pos2::new(name_x, dialog_rect.top() - name_size.y - 6.0);
         let name_rect = Rect::from_min_size(name_pos, name_size);
 
         let name_alpha = (app.config.nameplate_opacity.clamp(0.1, 1.0) * 255.0) as u8;
