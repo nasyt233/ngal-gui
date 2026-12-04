@@ -243,6 +243,48 @@ struct Draft {
     index: Option<usize>,
 }
 
+#[derive(Default, Clone, Copy)]
+struct CardAction {
+    edit: bool,
+    remove: bool,
+}
+
+/// 一块拼图的内容，返回点了哪个按钮。
+fn card_body(ui: &mut egui::Ui, block: &Block, color: Color32) -> CardAction {
+    let mut action = CardAction::default();
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("{} {}", block.kind.icon(), block.kind.label()))
+                .size(TEXT_SIZE)
+                .strong()
+                .color(color),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(egui::Button::new(
+                    RichText::new("删除").size(11.0).color(DANGER),
+                ))
+                .clicked()
+            {
+                action.remove = true;
+            }
+            if ui
+                .add(egui::Button::new(RichText::new("属性").size(11.0)))
+                .clicked()
+            {
+                action.edit = true;
+            }
+        });
+    });
+    ui.label(RichText::new(block.summary()).size(TEXT_SIZE).color(INK));
+    ui.label(
+        RichText::new(block.to_line())
+            .size(10.0)
+            .color(Color32::from_rgb(96, 112, 126)),
+    );
+    action
+}
+
 struct Preview {
     name: String,
     texture: egui::TextureHandle,
@@ -754,6 +796,27 @@ impl EditorApp {
             .vertical_scroll_offset(self.scroll)
             .show(ui, |ui| {
                 ui.set_max_width(content_width);
+                // 网格背景：随内容滚动，画在模块下面。
+                let top = ui.cursor().top();
+                let left = ui.cursor().left();
+                let painter = ui.painter().with_clip_rect(ui.clip_rect());
+                let grid = Color32::from_rgb(24, 31, 39);
+                let mut x = left;
+                while x < left + content_width {
+                    painter.line_segment(
+                        [egui::pos2(x, top), egui::pos2(x, top + 20000.0)],
+                        egui::Stroke::new(1.0_f32, grid),
+                    );
+                    x += 32.0;
+                }
+                let mut y = top;
+                while y < top + 20000.0 {
+                    painter.line_segment(
+                        [egui::pos2(left, y), egui::pos2(left + content_width, y)],
+                        egui::Stroke::new(1.0_f32, grid),
+                    );
+                    y += 32.0;
+                }
                 let mut gap = |ui: &mut egui::Ui, index: usize| {
                     let (_, dropped) = ui.dnd_drop_zone::<DropPayload, _>(
                         egui::Frame::NONE,
@@ -789,58 +852,45 @@ impl EditorApp {
                         .fill(CARD)
                         .corner_radius(8)
                         .inner_margin(egui::Margin::symmetric(10, 8));
-                    let inner = ui.dnd_drag_source(
-                        egui::Id::new(("block", index)),
-                        DropPayload::Move(index),
-                        |ui| {
-                            frame.show(ui, |ui| {
-                                ui.set_max_width(content_width - 24.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} {}",
-                                            block.kind.icon(),
-                                            block.kind.label()
-                                        ))
-                                        .size(TEXT_SIZE)
-                                        .strong()
-                                        .color(color),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add(egui::Button::new("✎").small())
-                                                .on_hover_text("编辑属性")
-                                                .clicked()
-                                            {
-                                                open_index = Some(index);
-                                            }
-                                            if ui
-                                                .add(egui::Button::new("✕").small())
-                                                .on_hover_text("删除")
-                                                .clicked()
-                                            {
-                                                remove_index = Some(index);
-                                            }
-                                        },
-                                    );
+                    let touch = cfg!(target_os = "android");
+                    let mut action = CardAction::default();
+                    if touch {
+                        // 手机上只有左侧手柄能拖动，避免滑动时误触排序。
+                        frame.show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.dnd_drag_source(
+                                    egui::Id::new(("handle", index)),
+                                    DropPayload::Move(index),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new("⠿").size(16.0).color(MUTED),
+                                        );
+                                    },
+                                );
+                                ui.vertical(|ui| {
+                                    action = card_body(ui, block, color);
                                 });
-                                ui.label(
-                                    RichText::new(block.summary())
-                                        .size(TEXT_SIZE)
-                                        .color(INK),
-                                );
-                                ui.label(
-                                    RichText::new(block.to_line())
-                                        .size(10.0)
-                                        .color(Color32::from_rgb(96, 112, 126)),
-                                );
                             });
-                        },
-                    );
-                    if inner.response.clicked() {
+                        });
+                    } else {
+                        let inner = ui.dnd_drag_source(
+                            egui::Id::new(("block", index)),
+                            DropPayload::Move(index),
+                            |ui| {
+                                frame.show(ui, |ui| {
+                                    action = card_body(ui, block, color);
+                                });
+                            },
+                        );
+                        if inner.response.clicked() {
+                            action.edit = true;
+                        }
+                    }
+                    if action.edit {
                         open_index = Some(index);
+                    }
+                    if action.remove {
+                        remove_index = Some(index);
                     }
                     gap(ui, index + 1);
                 }
@@ -933,8 +983,14 @@ impl EditorApp {
                 DropPayload::New(block) => {
                     let target = gap_index.min(self.blocks.len());
                     self.status = format!("已添加{}", block.kind.label());
+                    let draft_block = block.clone();
                     self.blocks.insert(target, block);
                     self.dirty = true;
+                    // 拖进来后直接打开属性，方便马上选素材。
+                    self.draft = Some(Draft {
+                        block: draft_block,
+                        index: Some(target),
+                    });
                 }
             }
         }
