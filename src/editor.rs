@@ -8,7 +8,7 @@ use crate::config::{GameConfig, GAME_CONFIG_PATH};
 use crate::defaults;
 use crate::fonts;
 use crate::parser::StoryParser;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, RichText, Stroke};
 use std::path::{Path, PathBuf};
 
 const BG: Color32 = Color32::from_rgb(16, 21, 28);
@@ -22,6 +22,7 @@ const DANGER: Color32 = Color32::from_rgb(226, 128, 110);
 enum Mode {
     Text,
     Blocks,
+    Canvas,
 }
 
 /// 当前聚焦的输入框，供 Android 系统输入法回填。
@@ -99,12 +100,42 @@ struct Block {
     b: String,
     /// 选项，形如 `接受:accept|拒绝:refuse`
     c: String,
+    /// 画布坐标（仅画布模式使用）。
+    pos: egui::Pos2,
 }
 
 impl Default for Kind {
     fn default() -> Self {
         Kind::Dialogue
     }
+}
+
+/// 从素材库拖进来的资源。
+#[derive(Clone)]
+struct AssetPayload {
+    folder: String,
+    name: String,
+}
+
+fn block_from_asset(folder: &str, name: &str) -> Option<Block> {
+    let mut block = Block::default();
+    match folder {
+        "portraits" => {
+            block.kind = Kind::Portrait;
+            block.a = name.to_string();
+            block.b = "3".into();
+        }
+        "music" => {
+            block.kind = Kind::Music;
+            block.a = name.to_string();
+        }
+        "videos" => {
+            block.kind = Kind::Raw;
+            block.b = format!("video:{name}");
+        }
+        _ => return None,
+    }
+    Some(block)
 }
 
 impl Block {
@@ -208,6 +239,7 @@ pub struct EditorApp {
     new_file_name: String,
     show_help: bool,
     focus: Field,
+    canvas_selected: Option<usize>,
 }
 
 impl EditorApp {
@@ -259,6 +291,7 @@ impl EditorApp {
             new_file_name: String::new(),
             show_help: false,
             focus: Field::None,
+            canvas_selected: None,
         }
     }
 
@@ -271,14 +304,28 @@ impl EditorApp {
     }
 
     fn apply_blocks(&mut self) {
-        self.text = blocks_to_text(&self.blocks);
+        self.text = blocks_to_text(&self.ordered_blocks());
         self.dirty = true;
+    }
+
+    /// 画布模式按“从上到下、从左到右”生成脚本顺序。
+    fn ordered_blocks(&self) -> Vec<Block> {
+        let mut blocks = self.blocks.clone();
+        if self.mode == Mode::Canvas {
+            blocks.sort_by(|a, b| {
+                a.pos
+                    .y
+                    .total_cmp(&b.pos.y)
+                    .then(a.pos.x.total_cmp(&b.pos.x))
+            });
+        }
+        blocks
     }
 
     fn save(&mut self) {
         if let Some(path) = self.file_path() {
-            let content = if self.mode == Mode::Blocks {
-                blocks_to_text(&self.blocks)
+            let content = if self.mode != Mode::Text {
+                blocks_to_text(&self.ordered_blocks())
             } else {
                 self.text.clone()
             };
@@ -287,7 +334,7 @@ impl EditorApp {
             }
             match std::fs::write(&path, content.as_bytes()) {
                 Ok(()) => {
-                    if self.mode == Mode::Blocks {
+                    if self.mode != Mode::Text {
                         self.text = content;
                     }
                     self.dirty = false;
@@ -471,6 +518,29 @@ fn list_assets(root: &Path, folder: &str) -> Vec<String> {
     files
 }
 
+fn kind_color(kind: Kind) -> Color32 {
+    match kind {
+        Kind::Dialogue => Color32::from_rgb(112, 224, 178),
+        Kind::Background => Color32::from_rgb(110, 170, 240),
+        Kind::Portrait => Color32::from_rgb(200, 150, 240),
+        Kind::Music => Color32::from_rgb(240, 190, 110),
+        Kind::Choice => Color32::from_rgb(240, 140, 140),
+        Kind::Label => Color32::from_rgb(150, 200, 240),
+        Kind::Jump => Color32::from_rgb(120, 210, 210),
+        Kind::Sleep => Color32::from_rgb(180, 180, 200),
+        Kind::Raw => Color32::from_rgb(150, 160, 170),
+    }
+}
+
+fn summarize(block: &Block) -> String {
+    let line = block.to_line();
+    let mut text: String = line.chars().take(28).collect();
+    if line.chars().count() > 28 {
+        text.push('…');
+    }
+    text
+}
+
 fn display_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -483,7 +553,16 @@ fn text_to_blocks(text: &str) -> Vec<Block> {
         .filter(|line| !line.trim_start().starts_with('#'))
         .filter(|line| !line.trim().is_empty())
         .map(Block::from_line)
+        .enumerate()
+        .map(|(index, mut block)| {
+            block.pos = canvas_default_pos(index);
+            block
+        })
         .collect()
+}
+
+fn canvas_default_pos(index: usize) -> egui::Pos2 {
+    egui::pos2(40.0 + (index % 4) as f32 * 250.0, 40.0 + (index / 4) as f32 * 110.0)
 }
 
 fn blocks_to_text(blocks: &[Block]) -> String {
@@ -529,13 +608,22 @@ impl eframe::App for EditorApp {
                         self.mode = Mode::Text;
                     }
                     if ui
-                        .add(egui::Button::new("拖拽模块").selected(self.mode == Mode::Blocks))
+                        .add(egui::Button::new("模块列表").selected(self.mode == Mode::Blocks))
                         .clicked()
                     {
                         if self.mode == Mode::Text {
                             self.collect_blocks();
                         }
                         self.mode = Mode::Blocks;
+                    }
+                    if ui
+                        .add(egui::Button::new("画布").selected(self.mode == Mode::Canvas))
+                        .clicked()
+                    {
+                        if self.mode == Mode::Text {
+                            self.collect_blocks();
+                        }
+                        self.mode = Mode::Canvas;
                     }
                     ui.add_space(6.0);
                     if ui
@@ -644,17 +732,26 @@ impl eframe::App for EditorApp {
                                         );
                                     }
                                     for name in &files {
-                                        if ui
-                                            .add(
-                                                egui::Label::new(
-                                                    RichText::new(format!("▧ {name}")).size(12.0),
-                                                )
-                                                .selectable(false)
-                                                .sense(egui::Sense::click()),
+                                        let payload = AssetPayload {
+                                            folder: folder.to_string(),
+                                            name: name.clone(),
+                                        };
+                                        let response = ui
+                                            .dnd_drag_source(
+                                                egui::Id::new(("asset", folder, name)),
+                                                payload,
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("▧ {name}"))
+                                                            .size(12.0),
+                                                    );
+                                                },
                                             )
-                                            .on_hover_text("点击复制资源路径")
-                                            .clicked()
-                                        {
+                                            .response;
+                                        let response = response.on_hover_text(
+                                            "拖到右侧剧情里生成模块；点击复制路径",
+                                        );
+                                        if response.clicked() {
                                             copied = Some(format!("{folder}/{name}"));
                                         }
                                     }
@@ -687,6 +784,7 @@ impl eframe::App for EditorApp {
             .show(ctx, |ui| match self.mode {
                 Mode::Text => self.text_mode(ui, &focus),
                 Mode::Blocks => self.blocks_mode(ui, &focus),
+                Mode::Canvas => self.canvas_mode(ui, &focus),
             });
         self.focus = focus.get();
 
@@ -696,7 +794,10 @@ impl eframe::App for EditorApp {
                 .resizable(true)
                 .show(ctx, |ui| {
                     ui.label("文本编辑：直接写 ngal 剧本，支持 [标签]、bg:、img:、music:、choose: 等语法。");
-                    ui.label("拖拽模块：把常见的画面/对白做成积木，按住 ⠿ 拖动可以调整顺序。");
+                    ui.label("模块列表：把常见的画面/对白做成积木，按住 ⠿ 拖动可以调整顺序。");
+                    ui.label("画布：卡片可以自由摆放，保存时按从上到下、从左到右生成剧本。");
+                    ui.label("左下角素材库：把图片/音乐拖进模块列表或画布，自动生成对应模块。");
+                    ui.label("Android 上点「⌨ 系统输入」可以用手机输入法输入中文。");
                     ui.label("两种模式不会自动同步：用“文本 → 模块”或“模块 → 文本”按钮手动转换。");
                     ui.label("转换会丢掉注释（# 开头）和多余空行，建议先保存一份。");
                     ui.label("保存后回到游戏库打开这个目录就能试玩。");
@@ -755,7 +856,9 @@ impl EditorApp {
                     }
                 });
             if let Some(kind) = add {
-                self.blocks.push(kind.defaults());
+                let mut block = kind.defaults();
+                block.pos = canvas_default_pos(self.blocks.len());
+                self.blocks.push(block);
                 self.dirty = true;
             }
             if ui.button("文本 → 模块").clicked() {
@@ -878,6 +981,30 @@ impl EditorApp {
             self.dirty = true;
         }
 
+        let (_, asset_drop) = ui.dnd_drop_zone::<AssetPayload, _>(
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(22, 28, 36))
+                .corner_radius(8)
+                .inner_margin(8),
+            |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        RichText::new("把左下角素材拖到这里，自动生成模块")
+                            .size(12.0)
+                            .color(MUTED),
+                    );
+                });
+            },
+        );
+        if let Some(asset) = asset_drop {
+            if let Some(mut block) = block_from_asset(&asset.folder, &asset.name) {
+                block.pos = canvas_default_pos(self.blocks.len());
+                self.blocks.push(block);
+                self.dirty = true;
+                self.status = format!("已添加 {}", asset.name);
+            }
+        }
+
         if !self.blocks.is_empty() {
             ui.separator();
             ui.label(RichText::new("脚本预览").size(12.0).color(MUTED));
@@ -892,6 +1019,182 @@ impl EditorApp {
                             .color(MUTED),
                     );
                 });
+        }
+    }
+
+    fn canvas_mode(&mut self, ui: &mut egui::Ui, focus: &std::cell::Cell<Field>) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("画布").strong());
+            if ui.button("文本 → 画布").clicked() {
+                self.collect_blocks();
+                self.canvas_selected = None;
+                self.status = format!("已载入 {} 个模块", self.blocks.len());
+            }
+            if ui.button("画布 → 文本").clicked() {
+                self.apply_blocks();
+                self.status = "已按从上到下生成文本，记得保存".into();
+            }
+            if let Some(index) = self.canvas_selected {
+                if ui.button("删除选中").clicked() {
+                    if index < self.blocks.len() {
+                        self.blocks.remove(index);
+                    }
+                    self.canvas_selected = None;
+                    self.dirty = true;
+                }
+            }
+            ui.label(
+                RichText::new("拖动卡片摆放；把左下角素材拖进来；保存顺序按从上到下、从左到右")
+                    .size(12.0)
+                    .color(MUTED),
+            );
+        });
+        ui.add_space(4.0);
+
+        let available = ui.available_size();
+        let detail_height = (available.y * 0.34).clamp(120.0, 220.0);
+        let canvas_height = (available.y - detail_height - 12.0).max(160.0);
+
+        let mut dragged: Option<(usize, egui::Vec2)> = None;
+        let mut clicked: Option<usize> = None;
+        let mut dropped_asset: Option<(AssetPayload, egui::Pos2)> = None;
+
+        egui::ScrollArea::both()
+            .id_salt("editor_canvas")
+            .max_height(canvas_height)
+            .show(ui, |ui| {
+                let canvas_size = egui::vec2(1600.0, 1100.0);
+                let (inner, dropped) =
+                    ui.dnd_drop_zone::<AssetPayload, _>(egui::Frame::NONE, |ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(canvas_size, egui::Sense::hover());
+                        let painter = ui.painter().with_clip_rect(rect);
+                        painter.rect_filled(rect, 0.0, Color32::from_rgb(12, 16, 22));
+                        let grid = Color32::from_rgb(26, 33, 42);
+                        let mut x = rect.left();
+                        while x < rect.right() {
+                            painter.line_segment(
+                                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                                Stroke::new(1.0_f32, grid),
+                            );
+                            x += 40.0;
+                        }
+                        let mut y = rect.top();
+                        while y < rect.bottom() {
+                            painter.line_segment(
+                                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                                Stroke::new(1.0_f32, grid),
+                            );
+                            y += 40.0;
+                        }
+
+                        for index in 0..self.blocks.len() {
+                            let position = self.blocks[index].pos;
+                            let card = egui::Rect::from_min_size(
+                                rect.min + position.to_vec2(),
+                                egui::vec2(228.0, 70.0),
+                            );
+                            let response = ui.interact(
+                                card,
+                                egui::Id::new(("canvas_card", index)),
+                                egui::Sense::click_and_drag(),
+                            );
+                            if response.dragged() {
+                                dragged = Some((index, response.drag_delta()));
+                            }
+                            if response.clicked() {
+                                clicked = Some(index);
+                            }
+                            let selected = self.canvas_selected == Some(index);
+                            let color = kind_color(self.blocks[index].kind);
+                            painter.rect_filled(card, 9.0, CARD);
+                            painter.rect_stroke(
+                                card,
+                                9.0,
+                                Stroke::new(
+                                    if selected { 2.0_f32 } else { 1.0_f32 },
+                                    if selected { ACCENT } else { color.gamma_multiply(0.7) },
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                            painter.rect_filled(
+                                egui::Rect::from_min_size(card.min, egui::vec2(5.0, card.height())),
+                                2.0,
+                                color,
+                            );
+                            painter.text(
+                                card.min + egui::vec2(14.0, 10.0),
+                                egui::Align2::LEFT_TOP,
+                                self.blocks[index].kind.label(),
+                                egui::FontId::proportional(13.0),
+                                color,
+                            );
+                            let summary = summarize(&self.blocks[index]);
+                            painter.text(
+                                card.min + egui::vec2(14.0, 32.0),
+                                egui::Align2::LEFT_TOP,
+                                summary,
+                                egui::FontId::proportional(12.0),
+                                MUTED,
+                            );
+                        }
+
+                        let pointer = ui
+                            .input(|input| input.pointer.hover_pos())
+                            .map(|position| position - rect.min.to_vec2())
+                            .unwrap_or(egui::Pos2::ZERO);
+                        (rect, pointer)
+                    });
+                if let Some(payload) = dropped {
+                    dropped_asset = Some(((*payload).clone(), inner.inner.1));
+                }
+            });
+
+        if let Some((index, delta)) = dragged {
+            if let Some(block) = self.blocks.get_mut(index) {
+                block.pos += delta;
+                block.pos.x = block.pos.x.clamp(0.0, 1360.0);
+                block.pos.y = block.pos.y.clamp(0.0, 1020.0);
+                self.dirty = true;
+            }
+        }
+        if let Some(index) = clicked {
+            self.canvas_selected = Some(index);
+        }
+        if let Some((asset, position)) = dropped_asset {
+            if let Some(mut block) = block_from_asset(&asset.folder, &asset.name) {
+                block.pos = egui::pos2(
+                    (position.x - 40.0).clamp(0.0, 1360.0),
+                    (position.y - 30.0).clamp(0.0, 1020.0),
+                );
+                self.blocks.push(block);
+                self.canvas_selected = Some(self.blocks.len() - 1);
+                self.dirty = true;
+                self.status = format!("已添加 {}", asset.name);
+            } else {
+                self.status = "这个素材不能直接生成模块".into();
+            }
+        }
+
+        ui.separator();
+        match self.canvas_selected {
+            Some(index) if index < self.blocks.len() => {
+                ui.label(
+                    RichText::new(format!(
+                        "编辑模块 {} · {}",
+                        index + 1,
+                        self.blocks[index].kind.label()
+                    ))
+                    .strong(),
+                );
+                let block = &mut self.blocks[index];
+                if block_fields(ui, block, index, focus) {
+                    self.dirty = true;
+                }
+            }
+            _ => {
+                ui.label(RichText::new("点一张卡片，在这里编辑它的内容。").color(MUTED));
+            }
         }
     }
 }
