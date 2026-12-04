@@ -17,6 +17,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       NDK_VERSION: '28.2.13676358'
+      # 私钥可以放到 Secrets 里覆盖仓库里的公开开发钥匙。
+      KEYSTORE_BASE64: ${{ secrets.NGAL_KEYSTORE_BASE64 }}
+      NGAL_KEYSTORE_PASSWORD: ${{ secrets.NGAL_KEYSTORE_PASSWORD }}
+      NGAL_KEY_ALIAS: ${{ secrets.NGAL_KEY_ALIAS }}
+      NGAL_KEY_PASSWORD: ${{ secrets.NGAL_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v5
 
@@ -48,12 +53,24 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Assemble debug-signed APK
-        run: gradle -p android assembleDebug
+      - name: 准备统一签名钥匙
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.p12
+          echo "已使用 Secrets 里的签名钥匙"
+
+      - name: Assemble signed APK
+        run: gradle -p android assembleRelease
+
+      - name: 校验签名证书
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
+            | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
 
       - name: Verify ARM64 library and NativeActivity entry
         run: |
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          apk=android/app/build/outputs/apk/release/app-release.apk
           lib="$RUNNER_TEMP/libngal_gui.so"
           unzip -p "$apk" lib/arm64-v8a/libngal_gui.so > "$lib"
           readelf -h "$lib" | grep 'Machine:.*AArch64'
@@ -62,5 +79,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ngal-gui-android-arm64
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

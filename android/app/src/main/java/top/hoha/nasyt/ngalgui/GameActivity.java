@@ -87,24 +87,42 @@ public final class GameActivity extends NativeActivity {
     }
 
     public void showNativeInput(String initialText) {
-        showNativeInput(initialText, 0);
+        showNativeInput(initialText, 0, "请输入内容", false);
+    }
+
+    public void showNativeInput(String initialText, int requestId) {
+        showNativeInput(initialText, requestId, "请输入内容", false);
     }
 
     /**
      * 用系统输入法编辑文本。requestId 由原生层决定，确认/取消时原样带回，
      * 这样编辑器可以知道用户改的是哪个输入框。
+     *
+     * 这里的输入框由系统输入法负责中文组合，egui/winit 在 Android 上收不到这些事件，
+     * 所以编辑器里所有文本输入统一走这个对话框。
      */
-    public void showNativeInput(String initialText, int requestId) {
+    public void showNativeInput(String initialText, int requestId, String title, boolean multiline) {
         runOnUiThread(() -> {
             EditText input = new EditText(this);
-            input.setSingleLine(true);
-            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            input.setSingleLine(!multiline);
+            int inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+            if (multiline) inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            input.setInputType(inputType);
+            input.setImeOptions(multiline ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE);
             input.setText(initialText == null ? "" : initialText);
             input.setSelection(input.length());
+            if (multiline) {
+                input.setMinLines(4);
+                input.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+            }
+            android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+            scroll.addView(input, new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+            String heading = (title == null || title.trim().isEmpty()) ? "请输入内容" : title;
             new AlertDialog.Builder(this)
-                    .setTitle("请输入内容")
-                    .setView(input)
+                    .setTitle(heading)
+                    .setView(scroll)
                     .setNegativeButton("取消", (d, w) -> deliverInput(null, requestId))
                     .setPositiveButton("确定", (d, w) -> deliverInput(input.getText().toString(), requestId))
                     .setOnCancelListener(d -> deliverInput(null, requestId))

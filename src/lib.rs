@@ -13,6 +13,7 @@ mod editor;
 mod library;
 mod fonts;
 mod game_logic;
+mod ime;
 mod package;
 mod parser;
 mod save;
@@ -324,6 +325,17 @@ pub(crate) fn android_request_ime(initial: &str) {
 
 #[cfg(target_os = "android")]
 pub(crate) fn android_request_ime_id(initial: &str, request_id: i32) {
+    android_request_ime_full(initial, request_id, "请输入内容", false);
+}
+
+/// 带标题和换行开关的系统输入框，编辑器里的所有文本框都走这里。
+#[cfg(target_os = "android")]
+pub(crate) fn android_request_ime_full(
+    initial: &str,
+    request_id: i32,
+    title: &str,
+    multiline: bool,
+) {
     let (Some(vm), Some(activity)) = (ANDROID_JAVA_VM.get(), ANDROID_ACTIVITY.get()) else {
         return;
     };
@@ -340,14 +352,19 @@ pub(crate) fn android_request_ime_id(initial: &str, request_id: i32) {
     }) else {
         return;
     };
-    let Ok(text) = env.new_string(initial) else {
+    let (Ok(text), Ok(title)) = (env.new_string(initial), env.new_string(title)) else {
         return;
     };
     let _ = env.call_method(
         activity,
         "showNativeInput",
-        "(Ljava/lang/String;I)V",
-        &[(&text).into(), jni::sys::jint::from(request_id).into()],
+        "(Ljava/lang/String;ILjava/lang/String;Z)V",
+        &[
+            (&text).into(),
+            jni::sys::jint::from(request_id).into(),
+            (&title).into(),
+            jni::sys::jboolean::from(multiline).into(),
+        ],
     );
 }
 
