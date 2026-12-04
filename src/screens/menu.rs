@@ -24,13 +24,8 @@ impl NgalApp {
                 let dim = Color32::from_black_alpha(
                     (self.config.menu_opacity * 185.0).clamp(20.0, 230.0) as u8,
                 );
-                if let Some(tex) = &self.background {
-                    ui.painter().image(
-                        tex.id(),
-                        rect,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
+                if self.background.is_some() {
+                    super::game::paint_background(ui, rect, self.background.as_ref());
                     ui.painter().rect_filled(rect, 0.0, dim);
                 } else {
                     ui.painter()
@@ -95,98 +90,113 @@ impl NgalApp {
                         }
                     };
 
-                match layout {
-                    1 => {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space((rect.height() * 0.19).clamp(48.0, 180.0));
-                            draw_title(ui, (rect.width() * 0.045).clamp(30.0, 54.0));
-                            ui.add_space((rect.height() * 0.07).clamp(24.0, 56.0));
-                            render_buttons(ui, 260.0, &mut action);
+                if cfg!(target_os = "android") {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_space((rect.height() * 0.06).clamp(8.0, 24.0));
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            ui.vertical(|ui| {
+                                ui.set_max_width((rect.width() * 0.58).max(190.0));
+                                draw_title(ui, 24.0);
+                                ui.add_space(12.0);
+                                render_buttons(ui, 200.0, &mut action);
+                            });
                         });
-                    }
-                    2 => {
-                        let width = rect.width().min(520.0) * 0.62;
-                        let left = (rect.width() * 0.09).min(96.0);
-                        let top = (rect.height() * 0.18).min(150.0);
-                        ui.allocate_new_ui(
-                            UiBuilder::new().max_rect(Rect::from_min_size(
-                                Pos2::new(rect.left() + left, rect.top() + top),
-                                Vec2::new(width, rect.height() - top - 32.0),
-                            )),
-                            |ui| {
-                                draw_title(ui, (rect.width() * 0.04).clamp(28.0, 48.0));
-                                ui.add_space(38.0);
-                                render_buttons(ui, width.min(270.0), &mut action);
-                            },
-                        );
-                    }
-                    3 => {
-                        let panel_width =
-                            (rect.width() * 0.34).clamp(280.0, 420.0).min(rect.width());
-                        let panel_rect = Rect::from_min_max(
-                            Pos2::new(rect.right() - panel_width, rect.top()),
-                            rect.max,
-                        );
-                        ui.painter().rect_filled(panel_rect, 0.0, PANEL);
-                        ui.allocate_new_ui(
-                            UiBuilder::new().max_rect(panel_rect.shrink(28.0)),
-                            |ui| {
-                                ui.add_space((rect.height() * 0.12).min(100.0));
-                                draw_title(ui, (panel_width * 0.1).clamp(28.0, 40.0));
-                                ui.add_space(42.0);
-                                render_buttons(ui, ui.available_width(), &mut action);
-                            },
-                        );
-                    }
-                    4 => {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space((rect.height() * 0.23).clamp(60.0, 200.0));
-                            draw_title(ui, (rect.width() * 0.043).clamp(30.0, 52.0));
-                        });
-                        let bar_height = 78.0_f32.min(rect.height() * 0.2);
-                        let bar_rect = Rect::from_min_max(
-                            Pos2::new(rect.left(), rect.bottom() - bar_height),
-                            rect.right_bottom(),
-                        );
-                        ui.painter().rect_filled(bar_rect, 0.0, PANEL);
-                        ui.allocate_new_ui(
-                            UiBuilder::new().max_rect(bar_rect.shrink(14.0)),
-                            |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    render_buttons(
-                                        ui,
-                                        ((ui.available_width() - 24.0) / 4.0).max(94.0),
-                                        &mut action,
-                                    );
-                                });
-                            },
-                        );
-                    }
-                    _ => {
-                        let card_size = Vec2::new(
-                            rect.width().min(540.0) - 32.0,
-                            rect.height().min(470.0) - 32.0,
-                        );
-                        let card_rect = Rect::from_center_size(rect.center(), card_size);
-                        ui.painter().rect_filled(card_rect, 8.0, PANEL);
-                        ui.painter().rect_stroke(
-                            card_rect,
-                            8.0,
-                            Stroke::new(1.0_f32, accent.gamma_multiply(0.55)),
-                            StrokeKind::Inside,
-                        );
-                        ui.allocate_new_ui(
-                            UiBuilder::new().max_rect(card_rect.shrink(28.0)),
-                            |ui| {
-                                ui.vertical_centered(|ui| {
-                                    ui.add_space(8.0);
-                                    draw_title(ui, (card_size.x * 0.09).clamp(28.0, 40.0));
-                                    ui.add_space(30.0);
-                                    render_buttons(ui, 260.0, &mut action);
-                                });
-                            },
-                        );
+                    });
+                } else {
+                    match layout {
+                        1 => {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space((rect.height() * 0.19).clamp(48.0, 180.0));
+                                draw_title(ui, (rect.width() * 0.045).clamp(30.0, 54.0));
+                                ui.add_space((rect.height() * 0.07).clamp(24.0, 56.0));
+                                render_buttons(ui, 260.0, &mut action);
+                            });
+                        }
+                        2 => {
+                            let width = rect.width().min(520.0) * 0.62;
+                            let left = (rect.width() * 0.09).min(96.0);
+                            let top = (rect.height() * 0.18).min(150.0);
+                            ui.allocate_new_ui(
+                                UiBuilder::new().max_rect(Rect::from_min_size(
+                                    Pos2::new(rect.left() + left, rect.top() + top),
+                                    Vec2::new(width, rect.height() - top - 32.0),
+                                )),
+                                |ui| {
+                                    draw_title(ui, (rect.width() * 0.04).clamp(28.0, 48.0));
+                                    ui.add_space(38.0);
+                                    render_buttons(ui, width.min(270.0), &mut action);
+                                },
+                            );
+                        }
+                        3 => {
+                            let panel_width =
+                                (rect.width() * 0.34).clamp(280.0, 420.0).min(rect.width());
+                            let panel_rect = Rect::from_min_max(
+                                Pos2::new(rect.right() - panel_width, rect.top()),
+                                rect.max,
+                            );
+                            ui.painter().rect_filled(panel_rect, 0.0, PANEL);
+                            ui.allocate_new_ui(
+                                UiBuilder::new().max_rect(panel_rect.shrink(28.0)),
+                                |ui| {
+                                    ui.add_space((rect.height() * 0.12).min(100.0));
+                                    draw_title(ui, (panel_width * 0.1).clamp(28.0, 40.0));
+                                    ui.add_space(42.0);
+                                    render_buttons(ui, ui.available_width(), &mut action);
+                                },
+                            );
+                        }
+                        4 => {
+                            ui.vertical_centered(|ui| {
+                                ui.add_space((rect.height() * 0.23).clamp(60.0, 200.0));
+                                draw_title(ui, (rect.width() * 0.043).clamp(30.0, 52.0));
+                            });
+                            let bar_height = 78.0_f32.min(rect.height() * 0.2);
+                            let bar_rect = Rect::from_min_max(
+                                Pos2::new(rect.left(), rect.bottom() - bar_height),
+                                rect.right_bottom(),
+                            );
+                            ui.painter().rect_filled(bar_rect, 0.0, PANEL);
+                            ui.allocate_new_ui(
+                                UiBuilder::new().max_rect(bar_rect.shrink(14.0)),
+                                |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        render_buttons(
+                                            ui,
+                                            ((ui.available_width() - 24.0) / 4.0).max(94.0),
+                                            &mut action,
+                                        );
+                                    });
+                                },
+                            );
+                        }
+                        _ => {
+                            let card_size = Vec2::new(
+                                rect.width().min(540.0) - 32.0,
+                                rect.height().min(470.0) - 32.0,
+                            );
+                            let card_rect = Rect::from_center_size(rect.center(), card_size);
+                            ui.painter().rect_filled(card_rect, 8.0, PANEL);
+                            ui.painter().rect_stroke(
+                                card_rect,
+                                8.0,
+                                Stroke::new(1.0_f32, accent.gamma_multiply(0.55)),
+                                StrokeKind::Inside,
+                            );
+                            ui.allocate_new_ui(
+                                UiBuilder::new().max_rect(card_rect.shrink(28.0)),
+                                |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        ui.add_space(8.0);
+                                        draw_title(ui, (card_size.x * 0.09).clamp(28.0, 40.0));
+                                        ui.add_space(30.0);
+                                        render_buttons(ui, 260.0, &mut action);
+                                    });
+                                },
+                            );
+                        }
                     }
                 }
 

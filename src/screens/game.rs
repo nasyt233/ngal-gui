@@ -3,6 +3,40 @@ use crate::save::SaveData;
 use crate::ui::dialog::{dialog_rect, draw_dialog};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Vec2};
 
+/// 以完整显示（contain）绘制背景，避免超宽/超高手机屏幕拉伸或裁掉关键区域。
+pub(super) fn paint_background(ui: &egui::Ui, screen: Rect, texture: Option<&egui::TextureHandle>) {
+    ui.painter()
+        .rect_filled(screen, 0.0, Color32::from_rgb(18, 18, 28));
+    let Some(texture) = texture else { return };
+    let size = texture.size_vec2();
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return;
+    }
+    let scale = (screen.width() / size.x).max(screen.height() / size.y);
+    let draw_size = size * scale;
+    let rect = Rect::from_center_size(screen.center(), draw_size);
+    ui.painter().image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+fn portrait_height(screen: Rect, scale: f32, has_dialog: bool) -> f32 {
+    let available = if has_dialog {
+        dialog_rect(screen).top() - screen.top()
+    } else {
+        screen.height()
+    };
+    let base = if cfg!(target_os = "android") {
+        0.90
+    } else {
+        0.80
+    };
+    (screen.height() * base * scale).clamp(0.0, available.max(0.0))
+}
+
 impl NgalApp {
     pub(crate) fn draw_game(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -99,17 +133,7 @@ impl NgalApp {
                 let screen = ui.max_rect();
 
                 // 1. 背景层
-                if let Some(tex) = &self.background {
-                    ui.painter().image(
-                        tex.id(),
-                        screen,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                } else {
-                    ui.painter()
-                        .rect_filled(screen, 0.0, Color32::from_rgb(18, 18, 28));
-                }
+                paint_background(ui, screen, self.background.as_ref());
 
                 let bottom = if self.hide_ui {
                     screen.bottom()
@@ -121,13 +145,23 @@ impl NgalApp {
                     let Some(texture) = &image.texture else {
                         continue;
                     };
-                    let height = screen.height() * 0.8 * image.image.scale;
                     let size = texture.size_vec2();
-                    let center_x = screen.left()
-                        + screen.width() * (index as f32 + 0.5) / self.portraits.len() as f32;
+                    if size.x <= 0.0 || size.y <= 0.0 {
+                        continue;
+                    }
+                    let slot_width = screen.width() / self.portraits.len() as f32;
+                    let max_height = portrait_height(screen, image.image.scale, !self.hide_ui);
+                    let max_width = (slot_width * 1.35).min(screen.width());
+                    let scale = (max_height / size.y).min(max_width / size.x);
+                    if !scale.is_finite() || scale <= 0.0 {
+                        continue;
+                    }
+                    let width = size.x * scale;
+                    let height = size.y * scale;
+                    let center_x = screen.left() + slot_width * (index as f32 + 0.5);
                     let rect = Rect::from_center_size(
                         Pos2::new(center_x, bottom - height / 2.0),
-                        Vec2::new(height * size.x / size.y, height),
+                        Vec2::new(width, height),
                     );
                     let mut uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                     if image.image.flip {

@@ -3,16 +3,19 @@
 //! 文件布局：`NGAL` + 版本号(u32 LE) + 加密后的 zip 数据。
 //! 打包模式只用于防止普通用户直接解压，不是强安全方案。
 
-use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng};
+use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
 pub const MAGIC: &[u8; 4] = b"NGAL";
+#[cfg(not(target_os = "android"))]
 pub const FORMAT_VERSION: u32 = 3;
 const KEY_BYTES: [u8; 32] = *b"ngal_2026_secret_key_change_me!!";
 const NONCE_LEN: usize = 12;
 
+#[cfg(any(test, not(target_os = "android")))]
 pub fn encrypt(plain: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&KEY_BYTES));
+    use chacha20poly1305::aead::{AeadCore, OsRng};
     let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
     let ciphertext = cipher
         .encrypt(&nonce, plain)

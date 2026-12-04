@@ -6,7 +6,14 @@ use eframe::egui::{
 };
 
 pub fn dialog_rect(screen: Rect) -> Rect {
-    let (height, margin) = if cfg!(target_os = "android") || screen.width() < 640.0 {
+    let (height, margin) = if cfg!(target_os = "android") {
+        (
+            (screen.height() * 0.26)
+                .max(104.0)
+                .min(screen.height() * 0.48),
+            10.0,
+        )
+    } else if screen.width() < 640.0 {
         (
             (screen.height() * 0.27)
                 .max(180.0)
@@ -235,8 +242,8 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     // Keep dialogue full-width and anchor the persistent toolbar to its lower-right.
     let content_rect = dialog_rect.shrink(if touch { 8.0 } else { 18.0 });
     let toolbar_height = if touch {
-        let columns = ((content_rect.width() + 4.0) / 76.0).floor().max(1.0) as usize;
-        48.0 * 9_usize.div_ceil(columns) as f32
+        let columns = ((content_rect.width() + 4.0) / 64.0).floor().max(1.0) as usize;
+        40.0 * 9_usize.div_ceil(columns) as f32
     } else if content_rect.width() < 520.0 {
         56.0
     } else {
@@ -318,7 +325,7 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                             });
                             return ui
                                 .add_sized(
-                                    [72.0, 44.0],
+                                    [60.0, 36.0],
                                     egui::Button::new(text).wrap_mode(egui::TextWrapMode::Truncate),
                                 )
                                 .clicked();

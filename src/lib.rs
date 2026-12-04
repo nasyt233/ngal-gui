@@ -3,12 +3,14 @@ mod assets;
 mod audio;
 #[cfg(not(target_os = "android"))]
 mod cli;
+#[cfg(not(target_os = "android"))]
 mod commands;
 mod config;
 mod crypto;
 mod defaults;
 mod fonts;
 mod game_logic;
+mod package;
 mod parser;
 mod save;
 mod texture;
@@ -47,7 +49,6 @@ use app::NgalApp;
 use cli::{Args, Command};
 use config::{Config, GameConfig, GAME_CONFIG_PATH};
 use eframe::NativeOptions;
-#[cfg(target_os = "android")]
 #[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -173,8 +174,10 @@ fn hide_console_in_gui_mode() {
 fn hide_console_in_gui_mode() {}
 
 fn load_icon(path: &str) -> Option<egui::IconData> {
-    let bytes = assets::read_bytes(path)?;
-    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let img = assets::read_bytes(path)
+        .and_then(|bytes| image::load_from_memory(&bytes).ok())
+        .or_else(|| image::load_from_memory(include_bytes!("../assets/icons/ngal-gui.png")).ok())?
+        .to_rgba8();
     let (width, height) = img.dimensions();
     Some(egui::IconData {
         rgba: img.into_raw(),
@@ -212,7 +215,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         let file =
             std::path::PathBuf::from(std::fs::read_to_string(root.join("selected-package.txt"))?);
         let directory = file.parent().ok_or("无效的游戏路径")?;
-        let (_, files) = commands::try_read_packed(&file)?;
+        let (_, files) = package::try_read_packed(&file)?;
         let config: GameConfig = serde_json::from_slice(
             files
                 .get(GAME_CONFIG_PATH)

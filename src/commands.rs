@@ -596,36 +596,7 @@ pub fn show_info(file: PathBuf) {
 // 打包运行
 // ============================================================
 pub fn read_packed(file: &Path) -> (u32, HashMap<String, Vec<u8>>) {
-    try_read_packed(file).unwrap_or_else(|err| fail(err.to_string()))
-}
-
-type PackedFiles = HashMap<String, Vec<u8>>;
-
-pub fn try_read_packed(file: &Path) -> Result<(u32, PackedFiles), Box<dyn std::error::Error>> {
-    let bytes = fs::read(file)?;
-    let (version, zip_data) = if bytes.starts_with(b"PK") {
-        (0, bytes)
-    } else if bytes.len() >= 8 && bytes.starts_with(crypto::MAGIC) {
-        let version = u32::from_le_bytes(bytes[4..8].try_into()?);
-        if !matches!(version, 2 | 3) {
-            return Err(format!("不支持的包版本：{version}").into());
-        }
-        (version, crypto::decrypt(&bytes[8..])?)
-    } else {
-        return Err("无效的 .ngal 文件".into());
-    };
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_data))?;
-    let mut files = HashMap::new();
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index)?;
-        if entry.is_file() {
-            let name = entry.name()?.into_owned();
-            let mut buffer = Vec::new();
-            entry.read_to_end(&mut buffer)?;
-            files.insert(name, buffer);
-        }
-    }
-    Ok((version, files))
+    crate::package::try_read_packed(file).unwrap_or_else(|err| fail(err.to_string()))
 }
 
 /// 加载 `.ngal` 到内存并切换工作目录，返回是否需要清理缓存。
