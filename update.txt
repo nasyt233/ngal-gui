@@ -1,3 +1,13 @@
+2026年12月4日 ngal-gui 0.4.0 更新
+
+新增
+- 新增命令行子命令：new、status、build、info、run、help、version。
+- `ngal-gui new 111` 创建项目并把 game.json 标题同步为 111。
+- `status` 遍历剧情文件检查缺失的图片、音乐、语音、视频、剧情文件和跳转标签，支持 `--json`。
+- `build` 将 assets 打包为单文件 `.ngal`，运行时免解压；`--plain` 输出可直接解压的标准 zip。
+- 打包模式资源从内存读取，只创建 `save/`，设置写入 `save/config.json`。
+- 支持直接运行 `.ngal` 文件，`info` 可查看包内信息。
+
 2026年11月29日 ngal-gui 0.3.0 更新
 
 新增

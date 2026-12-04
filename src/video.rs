@@ -69,9 +69,13 @@ pub struct VideoPlayer {
 
 impl VideoPlayer {
     pub fn start(path: &str) -> Result<Self, String> {
-        if !std::path::Path::new(path).is_file() {
+        if !crate::assets::exists(path) {
             return Err(format!("找不到视频文件：{path}"));
         }
+        let real_path =
+            crate::assets::materialize(path).ok_or_else(|| format!("无法读取视频文件：{path}"))?;
+        let path = real_path.to_string_lossy().into_owned();
+        let path = path.as_str();
         let mut command = new_ffmpeg_command();
         command
             .args([

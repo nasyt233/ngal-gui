@@ -1,6 +1,5 @@
 use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink};
-use std::fs::File;
-use std::io::BufReader;
+use std::io::Cursor;
 
 #[derive(Default)]
 pub struct AudioManager {
@@ -35,10 +34,10 @@ impl AudioManager {
         self.bgm_path = path.map(str::to_owned);
         let Some(path) = path else { return };
         let Some(stream) = self.output() else { return };
-        let source = File::open(path)
-            .map_err(|err| err.to_string())
-            .and_then(|file| {
-                Decoder::new_looped(BufReader::new(file)).map_err(|err| err.to_string())
+        let source = crate::assets::read_bytes(path)
+            .ok_or_else(|| format!("无法读取 {path}"))
+            .and_then(|bytes| {
+                Decoder::new_looped(Cursor::new(bytes)).map_err(|err| err.to_string())
             });
         match source {
             Ok(source) => {
@@ -54,9 +53,9 @@ impl AudioManager {
     pub fn play_voice(&mut self, path: &str, volume: f32) {
         self.stop_voice();
         let Some(stream) = self.output() else { return };
-        let source = File::open(path)
-            .map_err(|err| err.to_string())
-            .and_then(|file| Decoder::try_from(file).map_err(|err| err.to_string()));
+        let source = crate::assets::read_bytes(path)
+            .ok_or_else(|| format!("无法读取 {path}"))
+            .and_then(|bytes| Decoder::try_from(Cursor::new(bytes)).map_err(|err| err.to_string()));
         match source {
             Ok(source) => {
                 let sink = Sink::connect_new(stream.mixer());

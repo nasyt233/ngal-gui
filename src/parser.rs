@@ -119,7 +119,7 @@ pub struct StoryParser {
 impl StoryParser {
     /// 从文件加载并解析，支持跨文件读取
     pub fn load_from_file(file_path: &str) -> Self {
-        let content = std::fs::read_to_string(file_path).unwrap_or_else(|_| {
+        let content = crate::assets::read_text(file_path).unwrap_or_else(|| {
             eprintln!("[警告] 无法读取剧本文件: {}, 使用默认空内容", file_path);
             String::new()
         });

@@ -4,6 +4,15 @@ use std::path::Path;
 pub const CONFIG_PATH: &str = "assets/config.json";
 pub const GAME_CONFIG_PATH: &str = "assets/game.json";
 
+/// 配置文件路径：目录模式用 assets/config.json，打包模式用 save/config.json。
+pub fn config_path() -> &'static str {
+    if crate::assets::is_memory() {
+        "save/config.json"
+    } else {
+        CONFIG_PATH
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
@@ -59,22 +68,21 @@ impl Config {
     }
 
     pub fn load_or_default(path: &str) -> Self {
-        let cfg = if !Path::new(path).exists() {
-            let c = Config::default();
-            c.save(path);
-            c
+        // 用户配置始终在磁盘上（目录模式 assets/config.json，打包模式 save/config.json）。
+        let content = std::fs::read_to_string(path).unwrap_or_default();
+        let cfg = if content.trim().is_empty() {
+            Config::default()
         } else {
-            std::fs::read_to_string(path)
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default()
+            serde_json::from_str::<Config>(&content).unwrap_or_default()
         };
-        // 自动补全缺失字段并写回文件
         cfg.save(path);
         cfg
     }
 
     pub fn save(&self, path: &str) {
+        if let Some(parent) = Path::new(path).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         if let Ok(s) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, s);
         }
@@ -136,21 +144,34 @@ mod tests {
 
 impl GameConfig {
     pub fn load_or_default(path: &str) -> Self {
-        let cfg = if !Path::new(path).exists() {
-            let c = GameConfig::default();
-            c.save(path);
-            c
+        let content = if crate::assets::is_memory() {
+            crate::assets::read_text(path)
         } else {
-            std::fs::read_to_string(path)
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default()
+            Some(
+                std::fs::read_to_string(path)
+                    .ok()
+                    .unwrap_or_else(|| "".to_string()),
+            )
         };
-        cfg.save(path);
+        let cfg = content
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|s| serde_json::from_str::<GameConfig>(s).ok())
+            .unwrap_or_default();
+        // 打包模式的 assets 是只读内存，不写回。
+        if !crate::assets::is_memory() {
+            cfg.save(path);
+        }
         cfg
     }
 
     pub fn save(&self, path: &str) {
+        if crate::assets::is_memory() {
+            return;
+        }
+        if let Some(parent) = Path::new(path).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         if let Ok(s) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, s);
         }

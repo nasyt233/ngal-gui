@@ -1,9 +1,11 @@
-// Windows 发布版不弹出控制台窗口；调试版保留控制台便于看日志。
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-
 mod app;
+mod assets;
 mod audio;
+mod cli;
+mod commands;
 mod config;
+mod crypto;
+mod defaults;
 mod fonts;
 mod game_logic;
 mod parser;
@@ -23,54 +25,53 @@ mod screens {
 }
 
 use app::NgalApp;
-use config::{Config, GameConfig, CONFIG_PATH, GAME_CONFIG_PATH};
-use std::env;
-use std::path::Path;
+use cli::{Args, Command};
+use config::{Config, GameConfig, GAME_CONFIG_PATH};
 use std::sync::Arc;
 
-fn home_dir() -> Option<String> {
-    #[cfg(windows)]
-    {
-        if let Ok(profile) = env::var("USERPROFILE") {
-            return Some(profile);
-        }
-    }
-    env::var("HOME").ok()
-}
-
 fn main() -> Result<(), eframe::Error> {
-    let args: Vec<String> = env::args().collect();
-    if args.len() > 1 {
-        let target_dir = &args[1];
+    let args = Args::parse();
 
-        let resolved_dir = if target_dir.starts_with('~') {
-            if let Some(home) = home_dir() {
-                target_dir.replacen('~', &home, 1)
+    match args.command {
+        Command::Help => {
+            Args::print_help();
+            return Ok(());
+        }
+        Command::Version => {
+            Args::print_version();
+            return Ok(());
+        }
+        Command::New { dir } => {
+            commands::new_project(dir);
+            return Ok(());
+        }
+        Command::Status { dir, json } => {
+            commands::show_status(dir, json);
+            return Ok(());
+        }
+        Command::Build { dir, output, plain } => {
+            commands::build_project(dir, output, plain);
+            return Ok(());
+        }
+        Command::Info { file } => {
+            commands::show_info(file);
+            return Ok(());
+        }
+        Command::Run { target, debug } => {
+            if target
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ngal"))
+            {
+                commands::prepare_packed(&target, debug);
             } else {
-                target_dir.clone()
+                commands::prepare_project(&target);
             }
-        } else {
-            target_dir.clone()
-        };
-
-        let path = Path::new(&resolved_dir);
-        if path.exists() && path.is_dir() {
-            match env::set_current_dir(path) {
-                Ok(_) => {
-                    println!("[系统] 成功切换工作目录到: {}", path.display());
-                }
-                Err(e) => {
-                    eprintln!("[错误] 无法切换工作目录到 {}: {}", resolved_dir, e);
-                }
-            }
-        } else {
-            eprintln!("[警告] 指定的路径不存在或不是有效目录: {}", resolved_dir);
         }
     }
+
+    hide_console_in_gui_mode();
 
     let game_config = GameConfig::load_or_default(GAME_CONFIG_PATH);
-
-    // 加载 Logo 图标
     let icon = load_icon(&game_config.get_logo_path());
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
@@ -86,18 +87,38 @@ fn main() -> Result<(), eframe::Error> {
         ..Default::default()
     };
 
-    let config = Config::load_or_default(CONFIG_PATH);
-    let config_path = CONFIG_PATH.to_string();
+    let config_path = config::config_path().to_string();
+    let config = Config::load_or_default(&config_path);
 
-    eframe::run_native(
+    let result = eframe::run_native(
         &game_config.title,
         options,
         Box::new(move |cc| Ok(Box::new(NgalApp::new(cc, config, config_path)))),
-    )
+    );
+
+    assets::cleanup_cache();
+    result
 }
 
+/// GUI 模式不需要控制台窗口；CLI 子命令则保留控制台以输出信息。
+#[cfg(windows)]
+fn hide_console_in_gui_mode() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FreeConsole() -> i32;
+    }
+    // SAFETY: FreeConsole 仅解除控制台关联，无参数、无内存风险。
+    unsafe {
+        let _ = FreeConsole();
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_console_in_gui_mode() {}
+
 fn load_icon(path: &str) -> Option<egui::IconData> {
-    let img = image::open(path).ok()?.to_rgba8();
+    let bytes = assets::read_bytes(path)?;
+    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
     let (width, height) = img.dimensions();
     Some(egui::IconData {
         rgba: img.into_raw(),

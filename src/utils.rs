@@ -32,7 +32,7 @@ impl NgalApp {
             }
 
             for path in paths_to_check {
-                if !self.texture_cache.contains_key(&path) && Path::new(&path).exists() {
+                if !self.texture_cache.contains_key(&path) && crate::assets::exists(&path) {
                     if let Some(tex) = load_texture(ctx, &path) {
                         self.texture_cache.insert(path, tex);
                         preloaded_count += 1;
@@ -122,6 +122,10 @@ impl NgalApp {
 }
 
 pub fn ensure_asset_structure(game_config_path: &str) {
+    if crate::assets::is_memory() {
+        let _ = std::fs::create_dir_all("save");
+        return;
+    }
     for d in [
         "assets/dialog",
         "assets/music",
@@ -134,18 +138,10 @@ pub fn ensure_asset_structure(game_config_path: &str) {
     }
 
     if !Path::new(game_config_path).exists() {
-        let default_game_config = r#"{
-  "title": "Ngal 视觉小说引擎",
-  "logo": "logo.png",
-  "background": "bg.png",
-  "bgm": "bg.mp3",
-  "index": "dialogue.ng",
-  "menu_layout": 1,
-  "splash_screens": [
-    "logo.png"
-  ]
-}"#;
-        let _ = std::fs::write(game_config_path, default_game_config);
+        let _ = std::fs::write(
+            game_config_path,
+            crate::defaults::default_game_json(crate::defaults::DEFAULT_TITLE),
+        );
     }
 
     let dialogue_ng_path = "assets/dialog/dialogue.ng";
@@ -154,75 +150,10 @@ pub fn ensure_asset_structure(game_config_path: &str) {
             .map(|m| m.len() == 0)
             .unwrap_or(true)
     {
-        let default_story = r#"# ngal 示例教学默认剧情
-[welcome]
-第一章
-load:index
-
-[index]
-name = 嘉豪
-bg:bg.png
-music:bg.mp3
-img:logo.png:3:50%
-head:logo.png:80%
-系统:欢迎来到 ngal 引擎！
-系统:按回车键，等待2秒
-sleep:2
-系统:2秒等待结束。
-系统:你好用户:hello.mp3
-系统:当前时间 $(date)
-系统:当前用户 $(whoami)\n当前目录 $(pwd)
-img:logo2.png
-img:
-系统:当前默认名字：{name}
-input:请输入你的名字:name
-{name}：我的名字是：{name}！
-变量运算
-a = 13
-系统:a的值为{a}
-b = 78
-系统:b的值为{b}
-c = a + b
-系统:相加计算结果为 {c}
-系统:下面是选项选择
-score = 10
-系统:当前分数为{score}
-choose:接受冒险(分数+8):accept|拒绝冒险(分数-5):refuse
-
-[accept]
-系统:你接受了冒险！
-score = score + 8
-系统:当前分数 {score}
-load:jx
-
-[refuse]
-系统:你拒绝了冒险！
-score = score - 5
-系统:当前分数 {score}
-load:jx
-
-[jx]
-system:if判断功能
-if score >= 10: good_end
-load:bad_end
-
-[good_end]
-系统:当前分数大于或等于10
-系统:🤓 完美结局！得分 {score}
-load:exit
-
-[bad_end]
-系统:分数小于10
-系统:😭 遗憾结局。得分 {score}
-load:exit
-
-[exit]
-系统:游戏结束
-bg:
-music:
-end
-"#;
-        let _ = std::fs::write(dialogue_ng_path, default_story);
+        let _ = std::fs::write(
+            dialogue_ng_path,
+            crate::defaults::default_story(crate::defaults::DEFAULT_TITLE),
+        );
     }
 }
 

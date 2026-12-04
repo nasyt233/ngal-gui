@@ -1,5 +1,6 @@
-# ngal 默认剧情示例
+# ngal-gui 0.4.0 默认剧情示例
 # 完整教程见项目根目录《剧情编写教程.md》
+# 命令行：ngal-gui new <目录> / status / build
 
 [welcome]
 # 欢迎段落结束后，跳转到主剧情标签。
@@ -10,7 +11,11 @@ load:story
 # 背景、音乐和立绘资源分别位于 assets/portraits、assets/music。
 bg:bg.png
 music:bg.mp3
+# img 支持 5 个槽位：img:文件:槽位1-5:比例:不透明度:flip
+# 槽位 1~5 按屏幕宽度每 20% 排列；img:1~img:5 关闭单个，img: 关闭全部。
 img:yxm.gif:2:60%
+# head: 在对话框左侧、名字牌旁显示圆形头像。
+head:yxm.gif:80%
 系统:这里是一个可运行的剧情示例。
 系统:每一行台词都会显示在对话框里。
 
@@ -57,8 +62,9 @@ load:credits
 # 播放结束自动继续；点“跳过视频”后还会再次询问确认。
 # video:opening.mp4
 
-# 空资源命令会清除当前背景、立绘或音乐。
+# 空资源命令会清除当前背景、立绘、头像或音乐。
 img:
+head:
 music:
 系统:示例剧情结束，感谢游玩。
 end

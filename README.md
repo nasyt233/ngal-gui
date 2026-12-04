@@ -1,6 +1,6 @@
 # ngal-gui
 
-使用 Rust 和 egui 构建的 ngal 视觉小说引擎图形界面（当前版本：0.3.0）。
+使用 Rust 和 egui 构建的 ngal 视觉小说引擎图形界面（当前版本：0.4.0）。
 
 ## 安装
 
@@ -22,7 +22,40 @@ irm https://raw.githubusercontent.com/nasyt233/ngal-gui/main/install.ps1 | iex
 - `ngal-gui-<版本>-linux-amd64` / `ngal-gui-<版本>-linux-arm64`
 - `ngal-gui-<版本>-macos-amd64` / `ngal-gui-<版本>-macos-arm64`
 
-Windows 版会把程序所在目录作为工作目录，首次运行会在旁边自动创建 `assets/` 与 `save/`。
+没有参数时在当前目录运行游戏；也可以传目录或 `.ngal` 打包文件。
+
+## 命令行
+
+```sh
+ngal-gui                      # 在当前目录运行
+ngal-gui ./my-game            # 运行指定项目
+ngal-gui ./my-game.ngal       # 直接运行打包好的游戏
+ngal-gui new 111              # 创建 111 项目（game.json 标题同步为 111）
+ngal-gui status 111           # 检查缺失的图片/音乐/语音/视频/剧情/标签
+ngal-gui status 111 --json    # JSON 输出，方便脚本处理
+ngal-gui build 111            # 打包为 标题.ngal
+ngal-gui build 111 out.ngal   # 指定输出文件
+ngal-gui build 111 --plain    # 打包为可直接解压的 zip（不加密）
+ngal-gui info out.ngal        # 查看打包信息
+ngal-gui help / version
+```
+
+`status` 会遍历 `assets/dialog` 下所有 `.ng`/`.txt`，检查 `bg:`、`img:`、`head:`、`music:`、语音后缀、`video:`、`load:` 引用的文件，以及 `load:` 目标标签是否存在。
+
+## 打包与免解压运行
+
+`ngal-gui build` 把整个 `assets/` 压缩加密成单文件 `xxx.ngal`。运行时资源全部在内存中读取，不会解压出 `assets/`，只会在 `.ngal` 旁边创建存档目录：
+
+```text
+xxx.ngal
+save/
+├── slot_1.json
+└── config.json
+```
+
+存档和设置都写在 `save/` 里；`config.json` 是游戏设置，可直接备份或删除恢复默认。
+
+加密包以 `NGAL` 魔数开头，无法直接解压；加 `--plain` 打包则输出**标准 zip**，可以直接用解压工具打开查看 `assets/`，同时仍然可以用 `ngal-gui xxx.ngal` 运行。加密仅用于防止普通用户直接解压，不是强安全方案。
 
 ## 开始编写剧情
 

@@ -1,22 +1,19 @@
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use image::GenericImageView;
-use std::path::Path;
 
 pub fn load_texture(ctx: &Context, path: &str) -> Option<TextureHandle> {
     if path.is_empty() {
         return None;
     }
 
-    let p = Path::new(path);
-    if !p.exists() {
-        let alt_path = format!("assets/{}", path);
-        if !Path::new(&alt_path).exists() {
-            return None;
-        }
+    if crate::assets::exists(path) {
+        return load_texture_from_path(ctx, path);
+    }
+    let alt_path = format!("assets/{path}");
+    if crate::assets::exists(&alt_path) {
         return load_texture_from_path(ctx, &alt_path);
     }
-
-    load_texture_from_path(ctx, path)
+    None
 }
 
 #[allow(dead_code)]
@@ -34,7 +31,7 @@ pub fn load_thumbnail_texture(
 
     let mut target_path = None;
     for p in &possible_paths {
-        if std::path::Path::new(p).exists() {
+        if crate::assets::exists(p) {
             target_path = Some(p.clone());
             break;
         }
@@ -48,7 +45,11 @@ pub fn load_thumbnail_texture(
         }
     };
 
-    let img = match image::open(&real_path) {
+    let bytes = match crate::assets::read_bytes(&real_path) {
+        Some(bytes) => bytes,
+        None => return None,
+    };
+    let img = match image::load_from_memory(&bytes) {
         Ok(img) => img,
         Err(err) => {
             eprintln!(
@@ -73,10 +74,7 @@ pub fn load_thumbnail_texture(
 }
 
 fn load_texture_from_path(ctx: &Context, path: &str) -> Option<TextureHandle> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(_) => return None,
-    };
+    let bytes = crate::assets::read_bytes(path)?;
 
     let img = match image::load_from_memory(&bytes) {
         Ok(img) => img,
