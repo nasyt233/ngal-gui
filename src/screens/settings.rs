@@ -170,6 +170,9 @@ impl NgalApp {
             "恢复默认",
         ) {
             self.config = Config::default();
+            self.font_notice =
+                crate::fonts::load_fonts(ctx, &self.game_config.font, &self.config.font_choice);
+            crate::fonts::refresh_styles(ctx);
             ctx.data_mut(|d| d.insert_temp(tab_id, Tab::General));
         }
         if confirm(

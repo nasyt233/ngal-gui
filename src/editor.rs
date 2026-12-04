@@ -338,10 +338,14 @@ impl EditorApp {
             self.status = format!("创建失败：{error}");
             return;
         }
-        self.files.push(path);
+        self.files.push(path.clone());
         self.files.sort();
         self.new_file_name.clear();
-        let index = self.files.len() - 1;
+        let index = self
+            .files
+            .iter()
+            .position(|file| file == &path)
+            .unwrap_or(0);
         self.select_file(index);
         self.status = format!("已创建 {name}");
     }
@@ -563,6 +567,7 @@ impl eframe::App for EditorApp {
                     ui.label("文本编辑：直接写 ngal 剧本，支持 [标签]、bg:、img:、music:、choose: 等语法。");
                     ui.label("拖拽模块：把常见的画面/对白做成积木，按住 ⠿ 拖动可以调整顺序。");
                     ui.label("两种模式不会自动同步：用“文本 → 模块”或“模块 → 文本”按钮手动转换。");
+                    ui.label("转换会丢掉注释（# 开头）和多余空行，建议先保存一份。");
                     ui.label("保存后回到游戏库打开这个目录就能试玩。");
                 });
         }
