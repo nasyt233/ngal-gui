@@ -343,7 +343,8 @@ pub struct EditorApp {
     show_help: bool,
     show_stats: bool,
     stats: Option<Stats>,
-    scroll: f32,
+    scene_rect: Option<egui::Rect>,
+    canvas_zoom: f32,
     preview: Option<Preview>,
     blocks_dirty: bool,
     text_dirty: bool,
@@ -410,7 +411,8 @@ impl EditorApp {
             show_help: false,
             show_stats: false,
             stats: None,
-            scroll: 0.0,
+            scene_rect: None,
+            canvas_zoom: 1.0,
             preview: None,
             blocks_dirty: false,
             text_dirty: false,
@@ -478,7 +480,6 @@ impl EditorApp {
         self.blocks_dirty = false;
         self.text_dirty = false;
         self.dirty = false;
-        self.scroll = 0.0;
         self.status = format!("打开 {}", display_name(&self.files[index]));
     }
 
@@ -701,7 +702,7 @@ impl eframe::App for EditorApp {
             .frame(egui::Frame::NONE.fill(BG).inner_margin(8))
             .show(ctx, |ui| match self.mode {
                 Mode::Text => self.text_mode(ui),
-                Mode::Canvas => self.canvas_mode(ui, ctx),
+                Mode::Canvas => self.canvas_mode(ui),
             });
 
         self.windows(ctx, compact);
@@ -1070,7 +1071,9 @@ impl EditorApp {
             });
     }
 
-    fn canvas_mode(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn canvas_mode(&mut self, ui: &mut egui::Ui) {
+        let mut zoom_factor = 1.0_f32;
+        let mut reset = false;
         ui.horizontal_wrapped(|ui| {
             if ui.button("文本 → 拼图").clicked() {
                 self.sync_blocks_from_text();
@@ -1078,8 +1081,24 @@ impl EditorApp {
             if ui.button("检查").clicked() {
                 self.check_project();
             }
+            ui.separator();
+            if ui.button("－").on_hover_text("缩小").clicked() {
+                zoom_factor = 0.85;
+            }
+            if ui.button("＋").on_hover_text("放大").clicked() {
+                zoom_factor = 1.18;
+            }
+            if ui.button("1:1").on_hover_text("恢复原始大小").clicked() {
+                reset = true;
+            }
             ui.label(
-                RichText::new("拖左栏模块进来，点卡片改属性")
+                RichText::new(format!("{:.0}%", self.canvas_zoom * 100.0))
+                    .size(11.0)
+                    .color(MUTED),
+            );
+            ui.separator();
+            ui.label(
+                RichText::new("拖空白处平移 · 滚轮/捏合缩放")
                     .size(10.0)
                     .color(FAINT),
             );
@@ -1094,175 +1113,176 @@ impl EditorApp {
         ui.separator();
 
         let area = ui.available_rect_before_wrap();
-        let scrollbar_width = 14.0;
-        let content_width = (area.width() - scrollbar_width).max(160.0);
+        let view = egui::vec2(area.width().max(240.0), area.height().max(180.0));
+        let content_width = view.x.max(320.0);
+
+        let mut scene_rect = self
+            .scene_rect
+            .unwrap_or_else(|| egui::Rect::from_min_size(egui::Pos2::ZERO, view));
+        if reset {
+            scene_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, view);
+        }
+        if zoom_factor != 1.0 {
+            scene_rect = egui::Rect::from_center_size(
+                scene_rect.center(),
+                scene_rect.size() / zoom_factor,
+            );
+        }
+        // 限制缩放范围：最多放大到 4 倍，最小到 1/3，避免缩没或糊成一片。
+        let width = scene_rect.width().max(1.0);
+        let clamped = width.clamp(view.x / 3.0, view.x * 4.0);
+        if (clamped - width).abs() > 0.5 {
+            let ratio = clamped / width;
+            scene_rect =
+                egui::Rect::from_center_size(scene_rect.center(), scene_rect.size() * ratio);
+        }
+
         let mut pending: Option<(usize, DropPayload)> = None;
         let mut open_index: Option<usize> = None;
         let mut remove_index: Option<usize> = None;
 
-        // 网格背景固定在可视区，滚动时始终铺满。
-        let painter = ui.painter().with_clip_rect(area);
-        let grid = Color32::from_rgb(24, 31, 39);
-        let mut x = area.left();
-        while x < area.right() {
-            painter.line_segment(
-                [egui::pos2(x, area.top()), egui::pos2(x, area.bottom())],
-                Stroke::new(1.0_f32, grid),
-            );
-            x += 32.0;
-        }
-        let mut y = area.top();
-        while y < area.bottom() {
-            painter.line_segment(
-                [egui::pos2(area.left(), y), egui::pos2(area.right(), y)],
-                Stroke::new(1.0_f32, grid),
-            );
-            y += 32.0;
-        }
+        let scene = egui::Scene::new()
+            .zoom_range(0.15..=4.0)
+            .max_inner_size(egui::vec2(content_width, 40_000.0));
+        scene.show(ui, &mut scene_rect, |ui| {
+            ui.set_width(content_width);
 
-        let output = egui::ScrollArea::vertical()
-            .id_salt("canvas_scroll")
-            .auto_shrink([false, false])
-            .vertical_scroll_offset(self.scroll)
-            .show(ui, |ui| {
-                ui.set_max_width(content_width);
-                let mut gap = |ui: &mut egui::Ui, index: usize| {
-                    let (_, dropped) = ui.dnd_drop_zone::<DropPayload, _>(
-                        egui::Frame::NONE,
-                        |ui| {
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(content_width, 6.0),
-                                egui::Sense::hover(),
+            // 网格跟着画布一起平移缩放。
+            let grid_color = Color32::from_rgb(24, 31, 39);
+            let grid_height = 6000.0;
+            let painter = ui.painter().with_clip_rect(ui.clip_rect());
+            let mut x = 0.0;
+            while x <= content_width {
+                painter.line_segment(
+                    [
+                        egui::pos2(x, 0.0),
+                        egui::pos2(x, grid_height),
+                    ],
+                    Stroke::new(1.0_f32, grid_color),
+                );
+                x += 32.0;
+            }
+            let mut y = 0.0;
+            while y <= grid_height {
+                painter.line_segment(
+                    [egui::pos2(0.0, y), egui::pos2(content_width, y)],
+                    Stroke::new(1.0_f32, grid_color),
+                );
+                y += 32.0;
+            }
+
+            let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
+            // 块与块之间的放置条固定加长，拖放时更好命中。
+            let gap_height = 26.0;
+            let mut gap = |ui: &mut egui::Ui, index: usize| {
+                let (_, dropped) = ui.dnd_drop_zone::<DropPayload, _>(
+                    egui::Frame::NONE,
+                    |ui| {
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(content_width, gap_height),
+                            egui::Sense::hover(),
+                        );
+                        if dragging && ui.rect_contains_pointer(rect) {
+                            ui.painter().rect_filled(
+                                egui::Rect::from_center_size(
+                                    rect.center(),
+                                    egui::vec2(content_width, 6.0),
+                                ),
+                                3.0,
+                                ACCENT,
                             );
-                            if egui::DragAndDrop::has_any_payload(ui.ctx())
-                                && ui.rect_contains_pointer(rect)
-                            {
-                                ui.painter().rect_filled(
-                                    egui::Rect::from_center_size(
-                                        rect.center(),
-                                        egui::vec2(content_width, 3.0),
-                                    ),
-                                    1.5,
-                                    ACCENT,
-                                );
-                            }
-                        },
-                    );
-                    if let Some(payload) = dropped {
-                        pending = Some((index, (*payload).clone()));
-                    }
-                };
+                        }
+                    },
+                );
+                if let Some(payload) = dropped {
+                    pending = Some((index, (*payload).clone()));
+                }
+            };
 
-                gap(ui, 0);
-                for index in 0..self.blocks.len() {
-                    let block = &self.blocks[index];
-                    let color = kind_color(block.kind);
-                    let selected = self.selected_block == Some(index);
-                    let stroke = if selected {
-                        Stroke::new(1.4_f32, ACCENT)
-                    } else {
-                        Stroke::new(1.0_f32, Color32::from_rgb(38, 48, 60))
-                    };
-                    let frame = egui::Frame::NONE
-                        .fill(CARD)
-                        .stroke(stroke)
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(9, 7));
-                    let touch = cfg!(target_os = "android");
-                    let mut action = CardAction::default();
-                    if touch {
-                        // 手机上只有左侧手柄能拖动，避免页面滑动时误触排序。
-                        frame.show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.dnd_drag_source(
-                                    egui::Id::new(("handle", index)),
-                                    DropPayload::Move(index),
-                                    |ui| {
-                                        ui.label(RichText::new("⠿").size(16.0).color(MUTED));
-                                    },
-                                );
-                                ui.vertical(|ui| {
-                                    action = card_body(ui, index, block, color);
-                                });
+            gap(ui, 0);
+            for index in 0..self.blocks.len() {
+                let block = &self.blocks[index];
+                let color = kind_color(block.kind);
+                let selected = self.selected_block == Some(index);
+                let stroke = if selected {
+                    Stroke::new(1.4_f32, ACCENT)
+                } else {
+                    Stroke::new(1.0_f32, Color32::from_rgb(38, 48, 60))
+                };
+                let frame = egui::Frame::NONE
+                    .fill(CARD)
+                    .stroke(stroke)
+                    .corner_radius(8)
+                    .inner_margin(egui::Margin::symmetric(9, 7));
+                let touch = cfg!(target_os = "android");
+                let mut action = CardAction::default();
+                let card_rect = if touch {
+                    // 手机上只有左侧手柄能拖动，避免滑动时误触排序。
+                    let inner = frame.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.dnd_drag_source(
+                                egui::Id::new(("handle", index)),
+                                DropPayload::Move(index),
+                                |ui| {
+                                    ui.label(RichText::new("⠿").size(16.0).color(MUTED));
+                                },
+                            );
+                            ui.vertical(|ui| {
+                                action = card_body(ui, index, block, color);
                             });
                         });
-                    } else {
-                        let inner = ui.dnd_drag_source(
-                            egui::Id::new(("block", index)),
-                            DropPayload::Move(index),
-                            |ui| {
-                                frame.show(ui, |ui| {
-                                    action = card_body(ui, index, block, color);
-                                });
-                            },
-                        );
-                        if inner.response.clicked() {
-                            action.edit = true;
-                        }
-                    }
-                    if action.edit {
-                        open_index = Some(index);
-                    }
-                    if action.remove {
-                        remove_index = Some(index);
-                    }
-                    gap(ui, index + 1);
-                }
-
-                if self.blocks.is_empty() {
-                    ui.add_space(30.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new("把左边「插入模块」拖到这里开始")
-                                .size(13.0)
-                                .color(MUTED),
-                        );
                     });
+                    inner.response.rect
+                } else {
+                    let inner = ui.dnd_drag_source(
+                        egui::Id::new(("block", index)),
+                        DropPayload::Move(index),
+                        |ui| {
+                            frame.show(ui, |ui| {
+                                action = card_body(ui, index, block, color);
+                            });
+                        },
+                    );
+                    inner.response.rect
+                };
+                // 卡片下半部分整块都能点选（避开顶部按钮那一行）。
+                let body_rect = egui::Rect::from_min_max(
+                    card_rect.min + egui::vec2(0.0, 30.0),
+                    card_rect.max,
+                );
+                let click = ui.interact(
+                    body_rect,
+                    egui::Id::new(("card-select", index)),
+                    egui::Sense::click(),
+                );
+                if click.clicked() {
+                    action.edit = true;
                 }
-                ui.add_space(40.0);
-            });
-
-        self.scroll = output.state.offset.y;
-        let content_height = output.content_size.y;
-        let view_height = output.inner_rect.height();
-        let max_scroll = (content_height - view_height).max(0.0);
-
-        // 右侧快速滚动条
-        if max_scroll > 1.0 {
-            let track = egui::Rect::from_min_max(
-                egui::pos2(area.right() - scrollbar_width, area.top()),
-                area.right_bottom(),
-            );
-            ui.painter()
-                .rect_filled(track, 4.0, Color32::from_rgb(24, 31, 39));
-            let ratio = (view_height / content_height).clamp(0.05, 1.0);
-            let thumb_height = (view_height * ratio).max(28.0);
-            let travel = view_height - thumb_height;
-            let progress = if max_scroll > 0.0 {
-                (self.scroll / max_scroll).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let thumb = egui::Rect::from_min_size(
-                egui::pos2(track.left() + 2.0, track.top() + travel * progress),
-                egui::vec2(scrollbar_width - 4.0, thumb_height),
-            );
-            ui.painter()
-                .rect_filled(thumb, 4.0, ACCENT.gamma_multiply(0.75));
-            let response = ui.interact(
-                track,
-                egui::Id::new("canvas_scrollbar"),
-                egui::Sense::click_and_drag(),
-            );
-            if response.dragged() || response.clicked() {
-                if let Some(pointer) = response.interact_pointer_pos() {
-                    let local = (pointer.y - track.top() - thumb_height * 0.5).clamp(0.0, travel);
-                    let new_progress = if travel > 0.0 { local / travel } else { 0.0 };
-                    self.scroll = new_progress * max_scroll;
-                    ctx.request_repaint();
+                if action.edit {
+                    open_index = Some(index);
                 }
+                if action.remove {
+                    remove_index = Some(index);
+                }
+                gap(ui, index + 1);
             }
-        }
+
+            if self.blocks.is_empty() {
+                ui.add_space(40.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("把左边「插入模块」拖到这里开始")
+                            .size(13.0)
+                            .color(MUTED),
+                    );
+                });
+            }
+        });
+
+        self.scene_rect = Some(scene_rect);
+        let scale = (area.width() / scene_rect.width().max(1.0))
+            .min(area.height() / scene_rect.height().max(1.0));
+        self.canvas_zoom = scale.clamp(0.1, 4.0);
 
         if let Some(index) = remove_index {
             if index < self.blocks.len() {
