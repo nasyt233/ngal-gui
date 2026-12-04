@@ -9,6 +9,8 @@ mod config;
 mod crypto;
 mod defaults;
 mod editor;
+#[cfg(not(target_os = "android"))]
+mod library;
 mod fonts;
 mod game_logic;
 mod package;
@@ -97,6 +99,12 @@ pub fn desktop_main() -> Result<(), eframe::Error> {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("ngal"))
             {
                 commands::prepare_packed(&target, debug);
+            } else if target.join(GAME_CONFIG_PATH).is_file() {
+                commands::prepare_project(&target);
+            } else if target == std::path::Path::new(".") {
+                // 当前目录没有游戏：打开游戏管理器，而不是凭空创建一个空项目。
+                hide_console_in_gui_mode();
+                return library::run(std::env::current_dir().unwrap_or_default());
             } else {
                 commands::prepare_project(&target);
             }

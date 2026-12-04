@@ -88,6 +88,8 @@ impl NgalApp {
         let ctx = &cc.egui_ctx;
 
         ensure_asset_structure(GAME_CONFIG_PATH);
+        #[cfg(target_os = "android")]
+        ctx.set_zoom_factor(0.78);
         let game_config = GameConfig::load_or_default(GAME_CONFIG_PATH);
         let font_notice = load_fonts(ctx, &game_config.font, &config.font_choice);
         apply_text_styles(ctx);

@@ -317,7 +317,7 @@ public final class PackagePickerActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception e) {
-            return "0.6.0";
+            return "0.6.1";
         }
     }
 
