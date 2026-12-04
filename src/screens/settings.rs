@@ -108,6 +108,10 @@ impl NgalApp {
             .frame(frame())
             .show(ctx, |ui| {
                 apply_palette(ui, accent);
+                let compact = ui.available_height() < 560.0;
+                if compact {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                }
                 let pane_id = match tab {
                     Tab::General => "general",
                     Tab::Display => "display",
@@ -118,7 +122,7 @@ impl NgalApp {
                     .id_salt(pane_id)
                     .auto_shrink([false, false])
                     .show(ui, |ui| match tab {
-                        Tab::General if ui.available_width() >= 820.0 => ui.columns(2, |cols| {
+                        Tab::General if ui.available_width() >= 820.0 && !compact => ui.columns(2, |cols| {
                             text_settings(&mut cols[0], &mut self.config);
                             preview(&mut cols[1], &self.config, self.background.as_ref());
                         }),
@@ -262,8 +266,9 @@ fn text_settings(ui: &mut egui::Ui, config: &mut Config) {
 
 fn preview(ui: &mut egui::Ui, config: &Config, background: Option<&egui::TextureHandle>) {
     section(ui, "对白预览");
+    let preview_height = if ui.available_height() < 420.0 { 150.0 } else { 260.0 };
     let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 260.0), egui::Sense::hover());
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), preview_height), egui::Sense::hover());
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     painter.rect_filled(rect, 0.0, TEAL);
     if let Some(texture) = background {
@@ -275,7 +280,7 @@ fn preview(ui: &mut egui::Ui, config: &Config, background: Option<&egui::Texture
         );
     }
     let sample = egui::Rect::from_min_max(
-        rect.left_top() + egui::vec2(8.0, 112.0),
+        rect.left_top() + egui::vec2(8.0, rect.height() * 0.42),
         rect.right_bottom() - egui::vec2(8.0, 8.0),
     );
     painter.rect_filled(
@@ -316,7 +321,7 @@ fn preview(ui: &mut egui::Ui, config: &Config, background: Option<&egui::Texture
     painter
         .with_clip_rect(sample.intersect(ui.clip_rect()))
         .galley(sample.min + egui::vec2(10.0, 10.0), galley, Color32::WHITE);
-    ui.allocate_space(Vec2::new(0.0, 268.0));
+    ui.allocate_space(Vec2::new(0.0, preview_height + 8.0));
 }
 
 fn font_settings(

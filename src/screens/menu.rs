@@ -34,6 +34,9 @@ impl NgalApp {
 
                 let mut action = None;
                 let layout = self.game_config.menu_layout.clamp(1, 5);
+                // 手机上按高度压缩，避免按钮被屏幕裁掉。
+                let compact = rect.height() < 620.0;
+                let fit = if compact { 0.62 } else { 1.0 };
                 let title = self.game_config.title.clone();
                 let draw_title = |ui: &mut egui::Ui, size: f32| {
                     ui.label(
@@ -85,11 +88,15 @@ impl NgalApp {
                                     Color32::from_gray(75)
                                 },
                             ));
-                            if ui.add_sized(Vec2::new(width, 44.0), button).clicked() {
+                            let button_height = if compact { 38.0 } else { 44.0 };
+                            if ui
+                                .add_sized(Vec2::new(width, button_height), button)
+                                .clicked()
+                            {
                                 *action = Some(*selected);
                             }
                             if index < 3 {
-                                ui.add_space(8.0);
+                                ui.add_space(if compact { 6.0 } else { 8.0 });
                             }
                         }
                     };
@@ -97,12 +104,28 @@ impl NgalApp {
                 {
                     match layout {
                         1 => {
-                            ui.vertical_centered(|ui| {
-                                ui.add_space((rect.height() * 0.19).clamp(48.0, 180.0));
-                                draw_title(ui, (rect.width() * 0.045).clamp(30.0, 54.0));
-                                ui.add_space((rect.height() * 0.07).clamp(24.0, 56.0));
-                                render_buttons(ui, 260.0, &mut action);
-                            });
+                            egui::ScrollArea::vertical()
+                                .id_salt("menu_layout_1")
+                                .show(ui, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        ui.add_space(if compact {
+                                            14.0
+                                        } else {
+                                            (rect.height() * 0.19).clamp(48.0, 180.0)
+                                        });
+                                        draw_title(
+                                            ui,
+                                            (rect.width() * 0.045).clamp(30.0, 54.0) * fit,
+                                        );
+                                        ui.add_space(if compact {
+                                            14.0
+                                        } else {
+                                            (rect.height() * 0.07).clamp(24.0, 56.0)
+                                        });
+                                        render_buttons(ui, 260.0, &mut action);
+                                        ui.add_space(16.0);
+                                    });
+                                });
                         }
                         2 => {
                             let width = rect.width().min(520.0) * 0.62;
@@ -114,7 +137,7 @@ impl NgalApp {
                                     Vec2::new(width, rect.height() - top - 32.0),
                                 )),
                                 |ui| {
-                                    draw_title(ui, (rect.width() * 0.04).clamp(28.0, 48.0));
+                                    draw_title(ui, (rect.width() * 0.04).clamp(28.0, 48.0) * fit);
                                     ui.add_space(38.0);
                                     render_buttons(ui, width.min(270.0), &mut action);
                                 },
@@ -132,7 +155,7 @@ impl NgalApp {
                                 UiBuilder::new().max_rect(panel_rect.shrink(28.0)),
                                 |ui| {
                                     ui.add_space((rect.height() * 0.12).min(100.0));
-                                    draw_title(ui, (panel_width * 0.1).clamp(28.0, 40.0));
+                                    draw_title(ui, (panel_width * 0.1).clamp(28.0, 40.0) * fit);
                                     ui.add_space(42.0);
                                     render_buttons(ui, ui.available_width(), &mut action);
                                 },
@@ -141,7 +164,7 @@ impl NgalApp {
                         4 => {
                             ui.vertical_centered(|ui| {
                                 ui.add_space((rect.height() * 0.23).clamp(60.0, 200.0));
-                                draw_title(ui, (rect.width() * 0.043).clamp(30.0, 52.0));
+                                draw_title(ui, (rect.width() * 0.043).clamp(30.0, 52.0) * fit);
                             });
                             let bar_height = 78.0_f32.min(rect.height() * 0.2);
                             let bar_rect = Rect::from_min_max(
@@ -181,7 +204,7 @@ impl NgalApp {
                                 |ui| {
                                     ui.vertical_centered(|ui| {
                                         ui.add_space(8.0);
-                                        draw_title(ui, (card_size.x * 0.09).clamp(28.0, 40.0));
+                                        draw_title(ui, (card_size.x * 0.09).clamp(28.0, 40.0) * fit);
                                         ui.add_space(30.0);
                                         render_buttons(ui, 260.0, &mut action);
                                     });
