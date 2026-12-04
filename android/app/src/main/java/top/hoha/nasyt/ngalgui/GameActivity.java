@@ -87,6 +87,14 @@ public final class GameActivity extends NativeActivity {
     }
 
     public void showNativeInput(String initialText) {
+        showNativeInput(initialText, 0);
+    }
+
+    /**
+     * 用系统输入法编辑文本。requestId 由原生层决定，确认/取消时原样带回，
+     * 这样编辑器可以知道用户改的是哪个输入框。
+     */
+    public void showNativeInput(String initialText, int requestId) {
         runOnUiThread(() -> {
             EditText input = new EditText(this);
             input.setSingleLine(true);
@@ -97,9 +105,9 @@ public final class GameActivity extends NativeActivity {
             new AlertDialog.Builder(this)
                     .setTitle("请输入内容")
                     .setView(input)
-                    .setNegativeButton("取消", (d, w) -> deliverInput(null))
-                    .setPositiveButton("确定", (d, w) -> deliverInput(input.getText().toString()))
-                    .setOnCancelListener(d -> deliverInput(null))
+                    .setNegativeButton("取消", (d, w) -> deliverInput(null, requestId))
+                    .setPositiveButton("确定", (d, w) -> deliverInput(input.getText().toString(), requestId))
+                    .setOnCancelListener(d -> deliverInput(null, requestId))
                     .setOnDismissListener(d -> hideKeyboard(input))
                     .create()
                     .show();
@@ -121,12 +129,14 @@ public final class GameActivity extends NativeActivity {
      * Hands the composed text to the native engine through a small file.
      * This avoids calling back into JNI from a dialog callback, which was crashing.
      */
-    private void deliverInput(String text) {
+    private void deliverInput(String text, int requestId) {
         File target = new File(getFilesDir(), PENDING_INPUT);
         File temp = new File(getFilesDir(), PENDING_INPUT + ".tmp");
         try (FileOutputStream output = new FileOutputStream(temp)) {
             byte marker = text == null ? (byte) 'X' : (byte) 'C';
             output.write(marker);
+            output.write(Integer.toString(requestId).getBytes(StandardCharsets.UTF_8));
+            output.write('|');
             if (text != null) output.write(text.getBytes(StandardCharsets.UTF_8));
             output.getFD().sync();
         } catch (Exception error) {

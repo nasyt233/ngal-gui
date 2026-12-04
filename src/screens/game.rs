@@ -23,9 +23,9 @@ pub(super) fn paint_background(ui: &egui::Ui, screen: Rect, texture: Option<&egu
     );
 }
 
-fn portrait_height(screen: Rect, scale: f32, has_dialog: bool) -> f32 {
+fn portrait_height(screen: Rect, scale: f32, has_dialog: bool, dialog_height: f32) -> f32 {
     let available = if has_dialog {
-        dialog_rect(screen).top() - screen.top()
+        dialog_rect(screen, dialog_height).top() - screen.top()
     } else {
         screen.height()
     };
@@ -138,7 +138,7 @@ impl NgalApp {
                 let bottom = if self.hide_ui {
                     screen.bottom()
                 } else {
-                    dialog_rect(screen).top() + 5.0
+                    dialog_rect(screen, self.config.dialog_height).top() + 5.0
                 };
                 for (index, portrait) in self.portraits.iter().enumerate() {
                     let Some(image) = portrait else { continue };
@@ -150,7 +150,12 @@ impl NgalApp {
                         continue;
                     }
                     let slot_width = screen.width() / self.portraits.len() as f32;
-                    let max_height = portrait_height(screen, image.image.scale, !self.hide_ui);
+                    let max_height = portrait_height(
+                        screen,
+                        image.image.scale,
+                        !self.hide_ui,
+                        self.config.dialog_height,
+                    );
                     let max_width = (slot_width * 1.35).min(screen.width());
                     let scale = (max_height / size.y).min(max_width / size.x);
                     if !scale.is_finite() || scale <= 0.0 {

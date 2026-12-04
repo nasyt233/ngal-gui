@@ -252,6 +252,12 @@ fn text_settings(ui: &mut egui::Ui, config: &mut Config) {
         ui.add_space(8.0);
     }
     percent_slider(ui, "对白框不透明度", &mut config.dialog_opacity, 0.1);
+    ui.label("对白框高度（占屏幕比例）");
+    ui.add(
+        egui::Slider::new(&mut config.dialog_height, 0.14..=0.6)
+            .custom_formatter(|value, _| format!("{:.0}%", value * 100.0)),
+    );
+    ui.add_space(8.0);
 }
 
 fn preview(ui: &mut egui::Ui, config: &Config, background: Option<&egui::TextureHandle>) {

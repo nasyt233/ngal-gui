@@ -48,6 +48,10 @@ impl NgalApp {
                             .size((size * 0.34).max(13.0))
                             .color(Color32::from_gray(180)),
                     );
+                    ui.add_space(10.0);
+                    let (line, _) =
+                        ui.allocate_exact_size(Vec2::new(size * 1.1, 3.0), egui::Sense::hover());
+                    ui.painter().rect_filled(line, 2.0, accent);
                 };
                 let render_buttons =
                     |ui: &mut egui::Ui, width: f32, action: &mut Option<MenuAction>| {
@@ -90,20 +94,7 @@ impl NgalApp {
                         }
                     };
 
-                if cfg!(target_os = "android") {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.add_space((rect.height() * 0.06).clamp(8.0, 24.0));
-                        ui.horizontal(|ui| {
-                            ui.add_space(16.0);
-                            ui.vertical(|ui| {
-                                ui.set_max_width((rect.width() * 0.58).max(190.0));
-                                draw_title(ui, 24.0);
-                                ui.add_space(12.0);
-                                render_buttons(ui, 200.0, &mut action);
-                            });
-                        });
-                    });
-                } else {
+                {
                     match layout {
                         1 => {
                             ui.vertical_centered(|ui| {

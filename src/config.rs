@@ -25,6 +25,8 @@ pub struct Config {
     pub bgm_volume: f32,
     pub voice_volume: f32,
     pub dialog_opacity: f32,
+    /// 对白框高度占屏幕高度的比例。
+    pub dialog_height: f32,
     pub menu_opacity: f32,
     pub show_fps: bool,
     pub auto_delay: f32,
@@ -46,6 +48,7 @@ impl Default for Config {
             bgm_volume: 0.7,
             voice_volume: 1.0,
             dialog_opacity: 0.85,
+            dialog_height: 0.26,
             menu_opacity: 0.65,
             show_fps: false,
             auto_delay: 2.0,

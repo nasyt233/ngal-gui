@@ -195,7 +195,7 @@ impl eframe::App for NgalApp {
             return;
         }
         #[cfg(target_os = "android")]
-        if let Some(result) = crate::poll_pending_input() {
+        if let Some((_request, result)) = crate::poll_pending_input() {
             if let Some(request) = &self.android_ime_request {
                 request.store(false, std::sync::atomic::Ordering::Release);
             }

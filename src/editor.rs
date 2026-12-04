@@ -24,6 +24,17 @@ enum Mode {
     Blocks,
 }
 
+/// 当前聚焦的输入框，供 Android 系统输入法回填。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    None,
+    Title,
+    NewFile,
+    Block(usize, u8),
+}
+
+impl Field {}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Dialogue,
@@ -196,6 +207,7 @@ pub struct EditorApp {
     status: String,
     new_file_name: String,
     show_help: bool,
+    focus: Field,
 }
 
 impl EditorApp {
@@ -246,6 +258,7 @@ impl EditorApp {
             status: "就绪".into(),
             new_file_name: String::new(),
             show_help: false,
+            focus: Field::None,
         }
     }
 
@@ -311,6 +324,46 @@ impl EditorApp {
         self.blocks = text_to_blocks(&self.text);
         self.dirty = false;
         self.status = format!("打开 {}", display_name(&self.files[index]));
+    }
+
+    /// 当前聚焦输入框里的文字，用于拉起系统输入法。
+    #[cfg(target_os = "android")]
+    fn focus_text(&self) -> Option<String> {
+        match self.focus {
+            Field::Title => Some(self.game.title.clone()),
+            Field::NewFile => Some(self.new_file_name.clone()),
+            Field::Block(index, slot) => {
+                let block = self.blocks.get(index)?;
+                Some(match slot {
+                    0 => block.a.clone(),
+                    1 => block.b.clone(),
+                    _ => block.c.clone(),
+                })
+            }
+            Field::None => None,
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn apply_ime(&mut self, text: String) {
+        match self.focus {
+            Field::Title => {
+                self.game.title = text;
+                self.game_dirty = true;
+            }
+            Field::NewFile => self.new_file_name = text,
+            Field::Block(index, slot) => {
+                if let Some(block) = self.blocks.get_mut(index) {
+                    match slot {
+                        0 => block.a = text,
+                        1 => block.b = text,
+                        _ => block.c = text,
+                    }
+                    self.dirty = true;
+                }
+            }
+            Field::None => self.status = "先点一下要输入的输入框".into(),
+        }
     }
 
     fn validate(&mut self) {
@@ -404,6 +457,20 @@ fn list_story_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+fn list_assets(root: &Path, folder: &str) -> Vec<String> {
+    let mut files: Vec<String> = std::fs::read_dir(root.join("assets").join(folder))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .filter_map(|entry| entry.file_name().to_str().map(|name| name.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
 fn display_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -438,9 +505,15 @@ impl eframe::App for EditorApp {
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
         ctx.set_style(style);
 
+        #[cfg(target_os = "android")]
+        if let Some((1, Some(text))) = crate::poll_pending_input() {
+            self.apply_ime(text);
+            self.status = "已用系统输入法写入".into();
+        }
         if ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::S)) {
             self.save();
         }
+        let focus = std::cell::Cell::new(self.focus);
 
         egui::TopBottomPanel::top("editor_top")
             .frame(egui::Frame::NONE.fill(CARD).inner_margin(12))
@@ -472,6 +545,13 @@ impl eframe::App for EditorApp {
                     {
                         self.save();
                     }
+                    #[cfg(target_os = "android")]
+                    if ui.button("⌨ 系统输入").on_hover_text("用手机输入法输入中文").clicked() {
+                        match self.focus_text() {
+                            Some(text) => crate::android_request_ime_id(&text, 1),
+                            None => self.status = "先点一下要输入的位置".into(),
+                        }
+                    }
                     if self.dirty {
                         ui.label(RichText::new("● 未保存").size(12.0).color(DANGER));
                     }
@@ -488,7 +568,7 @@ impl eframe::App for EditorApp {
 
         egui::SidePanel::left("editor_files")
             .resizable(true)
-            .default_width(210.0)
+            .default_width(230.0)
             .frame(egui::Frame::NONE.fill(CARD).inner_margin(12))
             .show(ctx, |ui| {
                 ui.label(RichText::new("项目").strong());
@@ -499,8 +579,12 @@ impl eframe::App for EditorApp {
                 );
                 ui.add_space(6.0);
                 ui.label(RichText::new("标题").size(12.0).color(MUTED));
-                if ui.text_edit_singleline(&mut self.game.title).changed() {
+                let title_response = ui.text_edit_singleline(&mut self.game.title);
+                if title_response.changed() {
                     self.game_dirty = true;
+                }
+                if title_response.has_focus() {
+                    focus.set(Field::Title);
                 }
                 ui.separator();
                 ui.label(RichText::new("剧情文件").strong());
@@ -521,11 +605,14 @@ impl eframe::App for EditorApp {
                 ui.separator();
                 ui.label(RichText::new("新建剧情文件").size(12.0).color(MUTED));
                 ui.horizontal(|ui| {
-                    ui.add(
+                    let response = ui.add(
                         egui::TextEdit::singleline(&mut self.new_file_name)
                             .hint_text("chapter2.ng")
                             .desired_width(110.0),
                     );
+                    if response.has_focus() {
+                        focus.set(Field::NewFile);
+                    }
                     if ui.button("创建").clicked() {
                         self.create_file();
                     }
@@ -534,6 +621,49 @@ impl eframe::App for EditorApp {
                 if ui.button("刷新文件列表").clicked() {
                     self.files = list_story_files(&self.root);
                     self.selected = self.selected.min(self.files.len().saturating_sub(1));
+                }
+                ui.separator();
+                let mut copied: Option<String> = None;
+                egui::CollapsingHeader::new(RichText::new("素材库（左下角文件管理）").strong())
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for (folder, label) in [
+                            ("portraits", "图片 / 立绘"),
+                            ("music", "音乐"),
+                            ("voices", "语音"),
+                            ("videos", "视频"),
+                            ("font", "字体"),
+                        ] {
+                            let files = list_assets(&self.root, folder);
+                            egui::CollapsingHeader::new(format!("{label}（{}）", files.len()))
+                                .id_salt(folder)
+                                .show(ui, |ui| {
+                                    if files.is_empty() {
+                                        ui.label(
+                                            RichText::new("空").size(11.0).color(MUTED),
+                                        );
+                                    }
+                                    for name in &files {
+                                        if ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(format!("▧ {name}")).size(12.0),
+                                                )
+                                                .selectable(false)
+                                                .sense(egui::Sense::click()),
+                                            )
+                                            .on_hover_text("点击复制资源路径")
+                                            .clicked()
+                                        {
+                                            copied = Some(format!("{folder}/{name}"));
+                                        }
+                                    }
+                                });
+                        }
+                    });
+                if let Some(path) = copied {
+                    ui.ctx().copy_text(path.clone());
+                    self.status = format!("已复制路径：{path}");
                 }
             });
 
@@ -555,9 +685,10 @@ impl eframe::App for EditorApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(BG).inner_margin(12))
             .show(ctx, |ui| match self.mode {
-                Mode::Text => self.text_mode(ui),
-                Mode::Blocks => self.blocks_mode(ui),
+                Mode::Text => self.text_mode(ui, &focus),
+                Mode::Blocks => self.blocks_mode(ui, &focus),
             });
+        self.focus = focus.get();
 
         if self.show_help {
             egui::Window::new("编辑器帮助")
@@ -575,7 +706,8 @@ impl eframe::App for EditorApp {
 }
 
 impl EditorApp {
-    fn text_mode(&mut self, ui: &mut egui::Ui) {
+    fn text_mode(&mut self, ui: &mut egui::Ui, focus: &std::cell::Cell<Field>) {
+        let _ = focus;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("文本模式").strong());
             if ui.button("语法检查").clicked() {
@@ -609,7 +741,7 @@ impl EditorApp {
             });
     }
 
-    fn blocks_mode(&mut self, ui: &mut egui::Ui) {
+    fn blocks_mode(&mut self, ui: &mut egui::Ui, focus: &std::cell::Cell<Field>) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("模块模式").strong());
             let mut add: Option<Kind> = None;
@@ -708,7 +840,7 @@ impl EditorApp {
                                         );
                                     });
                                     ui.add_space(4.0);
-                                    changed |= block_fields(ui, block);
+                                    changed |= block_fields(ui, block, index, focus);
                                 });
                         },
                     );
@@ -764,102 +896,107 @@ impl EditorApp {
     }
 }
 
-fn block_fields(ui: &mut egui::Ui, block: &mut Block) -> bool {
+fn block_fields(ui: &mut egui::Ui, block: &mut Block, index: usize, focus: &std::cell::Cell<Field>) -> bool {
     let mut changed = false;
+    let mark = |response: &egui::Response, slot: u8| {
+        if response.has_focus() {
+            focus.set(Field::Block(index, slot));
+        }
+    };
     ui.horizontal_wrapped(|ui| match block.kind {
         Kind::Dialogue => {
             ui.label("说话人");
-            changed |= ui
-                .add(egui::TextEdit::singleline(&mut block.a).desired_width(90.0))
-                .changed();
+            let a = ui.add(egui::TextEdit::singleline(&mut block.a).desired_width(90.0));
+            mark(&a, 0);
+            changed |= a.changed();
             ui.label("台词");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut block.b)
-                        .hint_text("要显示的对白")
-                        .desired_width(f32::INFINITY),
-                )
-                .changed();
+            let b = ui.add(
+                egui::TextEdit::singleline(&mut block.b)
+                    .hint_text("要显示的对白")
+                    .desired_width(f32::INFINITY),
+            );
+            mark(&b, 1);
+            changed |= b.changed();
         }
         Kind::Background => {
             ui.label("图片");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut block.a)
-                        .hint_text("bg.png（留空表示关闭背景）")
-                        .desired_width(f32::INFINITY),
-                )
-                .changed();
+            let a = ui.add(
+                egui::TextEdit::singleline(&mut block.a)
+                    .hint_text("bg.png（留空表示关闭背景）")
+                    .desired_width(f32::INFINITY),
+            );
+            mark(&a, 0);
+            changed |= a.changed();
         }
         Kind::Portrait => {
             ui.label("图片");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut block.a)
-                        .hint_text("logo.png")
-                        .desired_width(220.0),
-                )
-                .changed();
+            let a = ui.add(
+                egui::TextEdit::singleline(&mut block.a)
+                    .hint_text("logo.png")
+                    .desired_width(220.0),
+            );
+            mark(&a, 0);
+            changed |= a.changed();
             ui.label("槽位 1-5");
-            changed |= ui
-                .add(egui::TextEdit::singleline(&mut block.b).desired_width(60.0))
-                .changed();
+            let b = ui.add(egui::TextEdit::singleline(&mut block.b).desired_width(60.0));
+            mark(&b, 1);
+            changed |= b.changed();
         }
         Kind::Music => {
             ui.label("音乐");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut block.a)
-                        .hint_text("bg.mp3（留空停止音乐）")
-                        .desired_width(f32::INFINITY),
-                )
-                .changed();
+            let a = ui.add(
+                egui::TextEdit::singleline(&mut block.a)
+                    .hint_text("bg.mp3（留空停止音乐）")
+                    .desired_width(f32::INFINITY),
+            );
+            mark(&a, 0);
+            changed |= a.changed();
         }
         Kind::Choice => {
             ui.label("选项");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut block.c)
-                        .hint_text("接受:accept|拒绝:refuse")
-                        .desired_width(f32::INFINITY),
-                )
-                .changed();
+            let c = ui.add(
+                egui::TextEdit::singleline(&mut block.c)
+                    .hint_text("接受:accept|拒绝:refuse")
+                    .desired_width(f32::INFINITY),
+            );
+            mark(&c, 2);
+            changed |= c.changed();
         }
         Kind::Label => {
             ui.label("标签名");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut block.a)
-                        .hint_text("chapter2")
-                        .desired_width(180.0),
-                )
-                .changed();
+            let a = ui.add(
+                egui::TextEdit::singleline(&mut block.a)
+                    .hint_text("chapter2")
+                    .desired_width(180.0),
+            );
+            mark(&a, 0);
+            changed |= a.changed();
         }
         Kind::Jump => {
             ui.label("跳到标签");
-            changed |= ui
-                .add(
-                    egui::TextEdit::singleline(&mut block.a)
-                        .hint_text("index")
-                        .desired_width(180.0),
-                )
-                .changed();
+            let a = ui.add(
+                egui::TextEdit::singleline(&mut block.a)
+                    .hint_text("index")
+                    .desired_width(180.0),
+            );
+            mark(&a, 0);
+            changed |= a.changed();
         }
         Kind::Sleep => {
             ui.label("等待秒数");
-            changed |= ui
-                .add(egui::TextEdit::singleline(&mut block.a).desired_width(70.0))
-                .changed();
+            let a = ui.add(egui::TextEdit::singleline(&mut block.a).desired_width(70.0));
+            mark(&a, 0);
+            changed |= a.changed();
         }
         Kind::Raw => {
-            changed |= ui
-                .add(
-                    egui::TextEdit::multiline(&mut block.b)
-                        .hint_text("直接写一行剧本，例如 if score >= 10: good_end")
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(2),
-                )
-                .changed();
+            let b = ui.add(
+                egui::TextEdit::multiline(&mut block.b)
+                    .hint_text("直接写一行剧本，例如 if score >= 10: good_end")
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(2),
+            );
+            mark(&b, 1);
+            changed |= b.changed();
         }
     });
     changed

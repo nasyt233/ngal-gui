@@ -15,7 +15,7 @@ const GAME_JSON_TEMPLATE: &str = r#"{
   "font": ""
 }"#;
 
-const STORY_TEMPLATE: &str = r#"# ngal-gui 0.5.0 默认示例剧情
+const STORY_TEMPLATE: &str = r#"# ngal-gui 0.5.1 默认示例剧情
 # 命令行: ngal-gui new <目录> / status / build
 # 画面指令: img:文件:槽位1-5:比例:不透明度:flip
 #           img:1~img:5 关闭单个槽位，img: 关闭全部

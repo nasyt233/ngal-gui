@@ -317,7 +317,7 @@ public final class PackagePickerActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception e) {
-            return "0.5.0";
+            return "0.5.1";
         }
     }
 
@@ -361,6 +361,7 @@ public final class PackagePickerActivity extends Activity {
                 .setNegativeButton("清空", (dialog, which) -> {
                     new File(getFilesDir(), ERRORS).delete();
                     new File(getFilesDir(), "startup-error.txt").delete();
+                    new File(getFilesDir(), "launch.log").delete();
                 }).show();
     }
 
@@ -377,6 +378,11 @@ public final class PackagePickerActivity extends Activity {
         File startup = new File(getFilesDir(), "startup-error.txt");
         if (startup.isFile()) {
             try { text.append("启动错误：\n").append(new String(readSmall(startup), StandardCharsets.UTF_8)).append("\n\n"); }
+            catch (IOException ignored) { /* Unreadable log. */ }
+        }
+        File launch = new File(getFilesDir(), "launch.log");
+        if (launch.isFile()) {
+            try { text.append("启动记录：\n").append(new String(readSmall(launch), StandardCharsets.UTF_8)).append("\n\n"); }
             catch (IOException ignored) { /* Unreadable log. */ }
         }
         File log = new File(getFilesDir(), ERRORS);

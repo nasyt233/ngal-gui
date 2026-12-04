@@ -289,20 +289,33 @@ fn android_read_uri(uri: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     Ok(env.convert_byte_array(&jni::objects::JByteArray::from(bytes))?)
 }
 
+/// 读取原生输入框的结果：`(请求编号, 文本)`，取消时文本为 `None`。
 #[cfg(target_os = "android")]
-pub(crate) fn poll_pending_input() -> Option<Option<String>> {
+pub(crate) fn poll_pending_input() -> Option<(i32, Option<String>)> {
     let path = ANDROID_FILES_DIR.get()?.join("pending-input.txt");
     let bytes = std::fs::read(&path).ok()?;
     let _ = std::fs::remove_file(&path);
-    if bytes.first() == Some(&b'C') {
-        Some(Some(String::from_utf8_lossy(&bytes[1..]).into_owned()))
+    let marker = *bytes.first()?;
+    let rest = &bytes[1..];
+    let split = rest.iter().position(|byte| *byte == b'|')?;
+    let id = std::str::from_utf8(&rest[..split]).ok()?.parse().ok()?;
+    if marker == b'C' {
+        Some((
+            id,
+            Some(String::from_utf8_lossy(&rest[split + 1..]).into_owned()),
+        ))
     } else {
-        Some(None)
+        Some((id, None))
     }
 }
 
 #[cfg(target_os = "android")]
 pub(crate) fn android_request_ime(initial: &str) {
+    android_request_ime_id(initial, 0);
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_request_ime_id(initial: &str, request_id: i32) {
     let (Some(vm), Some(activity)) = (ANDROID_JAVA_VM.get(), ANDROID_ACTIVITY.get()) else {
         return;
     };
@@ -325,8 +338,8 @@ pub(crate) fn android_request_ime(initial: &str) {
     let _ = env.call_method(
         activity,
         "showNativeInput",
-        "(Ljava/lang/String;)V",
-        &[(&text).into()],
+        "(Ljava/lang/String;I)V",
+        &[(&text).into(), jni::sys::jint::from(request_id).into()],
     );
 }
 
@@ -412,14 +425,32 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     if let Some(root) = &root {
         let _ = ANDROID_FILES_DIR.set(root.clone());
     }
+    let log_path = root.as_ref().map(|root| root.join("launch.log"));
+    if let Some(path) = &log_path {
+        let _ = std::fs::remove_file(path);
+    }
+    let log = |message: &str| {
+        if let Some(path) = &log_path {
+            use std::io::Write;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(file, "{message}");
+            }
+        }
+    };
+    log(&format!("start root={root:?}"));
     let editing = root.as_ref().and_then(|root| {
         let request = root.join("edit-request.txt");
         let text = std::fs::read_to_string(&request).ok()?;
         let _ = std::fs::remove_file(&request);
         Some(std::path::PathBuf::from(text.trim()))
     });
+    log(&format!("editing={editing:?}"));
     if let Some(directory) = editing {
-        let _ = eframe::run_native(
+        let result = eframe::run_native(
             "ngal-gui 编辑器",
             options,
             Box::new(move |cc| {
@@ -429,6 +460,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
                 )))
             }),
         );
+        log(&format!("editor run_native={result:?}"));
         std::process::exit(0);
     }
 
@@ -436,6 +468,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         let root = root.clone().ok_or("无法访问应用私有目录")?;
         launch_game(&root)
     })();
+    log(&format!("launch_game={:?}", result.as_ref().err().map(|e| e.to_string())));
     if let Err(error) = result {
         let message = format!("无法打开游戏：{error}");
         if let Some(root) = &root {
@@ -509,9 +542,11 @@ fn launch_game(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>>
         std::env::set_current_dir(directory)?;
         files
     } else {
-        let file = std::path::PathBuf::from(std::fs::read_to_string(
-            root.join("selected-package.txt"),
-        )?);
+        let selector = root.join("selected-package.txt");
+        let text = std::fs::read_to_string(&selector).map_err(|_| {
+            "没有找到要打开的游戏。请回到游戏库重新点开一次；如果一直这样，请在设置 → 错误日志查看。"
+        })?;
+        let file = std::path::PathBuf::from(text.trim());
         let directory = file.parent().ok_or("无效的游戏路径")?;
         let (_, files) = package::try_read_packed(&file)?;
         std::fs::create_dir_all(directory.join("save"))?;

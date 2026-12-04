@@ -5,23 +5,20 @@ use eframe::egui::{
     self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 
-pub fn dialog_rect(screen: Rect) -> Rect {
+pub fn dialog_rect(screen: Rect, height_ratio: f32) -> Rect {
+    let ratio = height_ratio.clamp(0.14, 0.6);
     let (height, margin) = if cfg!(target_os = "android") {
         (
-            (screen.height() * 0.26)
-                .max(104.0)
-                .min(screen.height() * 0.48),
+            (screen.height() * ratio).max(96.0).min(screen.height() * 0.7),
             10.0,
         )
     } else if screen.width() < 640.0 {
         (
-            (screen.height() * 0.27)
-                .max(180.0)
-                .min(screen.height() * 0.65),
+            (screen.height() * ratio.max(0.2)).max(160.0).min(screen.height() * 0.7),
             (screen.width() * 0.025).clamp(8.0, 16.0),
         )
     } else {
-        (screen.height() * 0.22, 20.0)
+        ((screen.height() * ratio).max(120.0), 20.0)
     };
     Rect::from_min_max(
         Pos2::new(screen.left() + margin, screen.bottom() - height - margin),
@@ -153,7 +150,7 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     // ==========================================
     // 1. 底层：对话框与工具菜单
     // ==========================================
-    let mut dialog_rect = dialog_rect(screen);
+    let mut dialog_rect = dialog_rect(screen, app.config.dialog_height);
     let box_height = dialog_rect.height();
 
     let name_x = dialog_rect.left();
@@ -196,12 +193,14 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     }
 
     // 角色名字
+    let (accent_r, accent_g, accent_b) = app.config.accent_color();
+    let accent = Color32::from_rgb(accent_r, accent_g, accent_b);
     if !app.speaker.is_empty() {
         let font_id = FontId::proportional(16.0);
         let galley = ui.painter().layout_no_wrap(
             app.speaker.clone(),
             font_id,
-            Color32::from_rgb(255, 220, 90),
+            Color32::from_rgb(250, 250, 245),
         );
         let padding = 16.0;
         let name_size = Vec2::new(galley.size().x + padding * 2.0, galley.size().y + 10.0);
@@ -211,25 +210,30 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         let name_alpha = (app.config.nameplate_opacity.clamp(0.1, 1.0) * 255.0) as u8;
         ui.painter().rect_filled(
             name_rect,
-            6.0,
-            Color32::from_rgba_premultiplied(30, 40, 65, name_alpha),
+            7.0,
+            Color32::from_rgba_premultiplied(
+                (accent_r as f32 * 0.22) as u8,
+                (accent_g as f32 * 0.22) as u8,
+                (accent_b as f32 * 0.22) as u8,
+                name_alpha,
+            ),
         );
         ui.painter().rect_stroke(
             name_rect,
-            6.0,
-            Stroke::new(1.0_f32, Color32::from_rgb(70, 130, 180)),
+            7.0,
+            Stroke::new(1.0_f32, accent.gamma_multiply(0.75)),
             StrokeKind::Inside,
         );
 
         let text_pos = name_rect.min + Vec2::new(padding, 5.0);
         ui.painter()
-            .galley(text_pos, galley, Color32::from_rgb(255, 220, 90));
+            .galley(text_pos, galley, Color32::from_rgb(250, 250, 245));
     }
 
     // 对话框背景与边框
     let alpha = (app.config.dialog_opacity * 255.0).clamp(0.0, 255.0) as u8;
     let bg_color = Color32::from_rgba_premultiplied(15, 18, 28, alpha);
-    let border_color = Color32::from_rgba_premultiplied(70, 130, 180, alpha.max(100));
+    let border_color = accent.gamma_multiply(0.55).linear_multiply(alpha as f32 / 255.0);
 
     ui.painter().rect_filled(dialog_rect, 10.0, bg_color);
     ui.painter().rect_stroke(
@@ -352,18 +356,18 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                         response.clicked()
                     };
 
-                    if toolbar_btn(ui, "Settings", false) {
+                    if toolbar_btn(ui, "设置", false) {
                         interacted = true;
                         app.last_screen = Screen::Game;
                         app.screen = Screen::Settings;
                     }
-                    if toolbar_btn(ui, "Save", false) {
+                    if toolbar_btn(ui, "存档", false) {
                         interacted = true;
                         app.last_screen = Screen::Game;
                         app.screen = Screen::Save;
                         app.saveload_cache_dirty = true;
                     }
-                    if toolbar_btn(ui, "Q.S", false) {
+                    if toolbar_btn(ui, "快存", false) {
                         interacted = true;
                         let data = app.create_save_data();
                         if SaveData::save_to_slot(99, &data).is_ok() {
@@ -374,32 +378,32 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                             app.save_notice = Some(("快速存档失败".into(), 4.0));
                         }
                     }
-                    if toolbar_btn(ui, "Q.L", false) {
+                    if toolbar_btn(ui, "快读", false) {
                         interacted = true;
                         match SaveData::load_from_slot(99) {
                             Some(data) => app.load_save_data(data, ctx),
                             None => app.save_notice = Some(("没有可读取的快速存档".into(), 3.0)),
                         }
                     }
-                    if toolbar_btn(ui, "Load", false) {
+                    if toolbar_btn(ui, "读档", false) {
                         interacted = true;
                         app.last_screen = Screen::Game;
                         app.screen = Screen::Load;
                         app.saveload_cache_dirty = true;
                     }
-                    if toolbar_btn(ui, "History", false) {
+                    if toolbar_btn(ui, "历史", false) {
                         interacted = true;
                         app.show_log = !app.show_log;
                     }
-                    if toolbar_btn(ui, "Skip", app.is_skipping) {
+                    if toolbar_btn(ui, "跳过", app.is_skipping) {
                         interacted = true;
                         app.is_skipping = !app.is_skipping;
                     }
-                    if toolbar_btn(ui, "Auto", app.auto_play) {
+                    if toolbar_btn(ui, "自动", app.auto_play) {
                         interacted = true;
                         app.auto_play = !app.auto_play;
                     }
-                    if touch && toolbar_btn(ui, "Hide UI", false) {
+                    if touch && toolbar_btn(ui, "隐藏", false) {
                         interacted = true;
                         app.hide_ui = true;
                     }
