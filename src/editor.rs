@@ -344,6 +344,8 @@ pub struct EditorApp {
     show_stats: bool,
     stats: Option<Stats>,
     scene_rect: Option<egui::Rect>,
+    content_rect: egui::Rect,
+    follow_bottom: bool,
     canvas_zoom: f32,
     preview: Option<Preview>,
     blocks_dirty: bool,
@@ -412,6 +414,8 @@ impl EditorApp {
             show_stats: false,
             stats: None,
             scene_rect: None,
+            content_rect: egui::Rect::NOTHING,
+            follow_bottom: false,
             canvas_zoom: 1.0,
             preview: None,
             blocks_dirty: false,
@@ -480,6 +484,7 @@ impl EditorApp {
         self.blocks_dirty = false;
         self.text_dirty = false;
         self.dirty = false;
+        self.scene_rect = None;
         self.status = format!("打开 {}", display_name(&self.files[index]));
     }
 
@@ -614,6 +619,7 @@ impl EditorApp {
         self.selected_block = Some(index);
         self.dirty = true;
         self.blocks_dirty = true;
+        self.follow_bottom = true;
         self.status = "已添加模块，右边可以改属性".into();
         if self.mode == Mode::Text {
             self.sync_text_from_blocks();
@@ -1141,6 +1147,7 @@ impl EditorApp {
         let mut open_index: Option<usize> = None;
         let mut remove_index: Option<usize> = None;
 
+        let mut content_rect = egui::Rect::NOTHING;
         let scene = egui::Scene::new()
             .zoom_range(0.15..=4.0)
             .max_inner_size(egui::vec2(content_width, 40_000.0));
@@ -1277,8 +1284,18 @@ impl EditorApp {
                     );
                 });
             }
+            content_rect = ui.min_rect();
         });
 
+        self.content_rect = content_rect;
+        // 新插入的块在视口下方时，把画布跟到底部，不用手动平移。
+        if self.follow_bottom {
+            self.follow_bottom = false;
+            if content_rect.bottom() > scene_rect.bottom() {
+                let delta = content_rect.bottom() - scene_rect.bottom() + 40.0;
+                scene_rect = scene_rect.translate(egui::vec2(0.0, delta));
+            }
+        }
         self.scene_rect = Some(scene_rect);
         let scale = (area.width() / scene_rect.width().max(1.0))
             .min(area.height() / scene_rect.height().max(1.0));
@@ -1578,6 +1595,7 @@ impl EditorApp {
                 .show(ctx, |ui| {
                     for line in [
                         "插入：拖左栏模块到画布，或点一下追加到末尾。",
+                        "画布：拖空白处平移，滚轮/双指捏合缩放，工具栏可 ± 和 1:1。",
                         "属性：点卡片，右侧面板即时修改；手机上是浮窗。",
                         "排序：电脑拖整张卡片，手机拖左侧 ⠿ 手柄。",
                         "文本：直接编辑剧本，# 开头是注释，Ctrl+S 保存。",
