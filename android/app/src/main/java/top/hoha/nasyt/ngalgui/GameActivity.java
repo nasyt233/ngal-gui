@@ -44,18 +44,45 @@ public final class GameActivity extends NativeActivity {
 
     private native boolean nativeBackPressed();
 
+    private volatile String lastReadError;
+
+    /** 最近一次读取共享文件失败的原因，供原生层显示具体错误。 */
+    public String lastReadError() {
+        return lastReadError;
+    }
+
     /** Reads a SAF package through ContentResolver so shared games run without copying. */
     public byte[] readPackageBytes(String uriText) {
+        lastReadError = null;
         try (InputStream input = getContentResolver().openInputStream(android.net.Uri.parse(uriText));
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            if (input == null) return null;
+            if (input == null) {
+                lastReadError = "系统返回了空文件流（文件可能已被移动或删除）";
+                recordError(uriText, lastReadError);
+                return null;
+            }
             byte[] buffer = new byte[64 * 1024];
             int count;
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             return output.toByteArray();
         } catch (Exception error) {
+            lastReadError = error.getClass().getSimpleName()
+                    + (error.getMessage() == null ? "" : "：" + error.getMessage());
             android.util.Log.e("GameActivity", "Could not read shared package", error);
+            recordError(uriText, lastReadError);
             return null;
+        }
+    }
+
+    /** 把读取失败写入应用内部的 errors.log，游戏库设置里可直接查看。 */
+    private void recordError(String uriText, String reason) {
+        String line = new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.ROOT)
+                .format(new java.util.Date())
+                + "  读取共享文件失败（" + uriText + "）：" + reason + "\n";
+        try (FileOutputStream output = new FileOutputStream(new File(getFilesDir(), "errors.log"), true)) {
+            output.write(line.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+            // 写日志失败不影响错误展示。
         }
     }
 

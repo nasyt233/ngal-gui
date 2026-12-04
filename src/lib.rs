@@ -237,18 +237,33 @@ fn android_read_uri(uri: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut env = vm.attach_current_thread()?;
     let activity = unsafe { env.new_local_ref(jni::objects::JObject::from_raw(*activity as _))? };
     let uri = env.new_string(uri)?;
-    let array = env
+    let bytes = env
         .call_method(
-            activity,
+            &activity,
             "readPackageBytes",
             "(Ljava/lang/String;)[B",
             &[(&uri).into()],
         )?
         .l()?;
-    if array.is_null() {
-        return Err("共享包不可读取，请重新授权 ngal 目录".into());
+    if bytes.is_null() {
+        let detail: Option<String> = env
+            .call_method(&activity, "lastReadError", "()Ljava/lang/String;", &[])
+            .ok()
+            .and_then(|value| value.l().ok())
+            .filter(|value| !value.is_null())
+            .and_then(|value| {
+                let text = jni::objects::JString::from(value);
+                env.get_string(&text).ok().map(Into::into)
+            });
+        return Err(match detail {
+            Some(detail) if !detail.is_empty() => format!(
+                "无法读取共享文件：{detail}\n请重新授权 ngal 目录，或改用「所有文件访问」直接运行。"
+            )
+            .into(),
+            _ => "共享包不可读取，请重新授权 ngal 目录".into(),
+        });
     }
-    Ok(env.convert_byte_array(&jni::objects::JByteArray::from(array))?)
+    Ok(env.convert_byte_array(&jni::objects::JByteArray::from(bytes))?)
 }
 
 #[cfg(target_os = "android")]
@@ -370,48 +385,19 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let activity_ptr = app.activity_as_ptr() as usize;
     let _ = ANDROID_JAVA_VM.set(vm_ptr);
     let _ = ANDROID_ACTIVITY.set(activity_ptr);
-    if let Some(root) = app.internal_data_path() {
-        let _ = ANDROID_FILES_DIR.set(root);
+    let root = app.internal_data_path();
+    if let Some(root) = &root {
+        let _ = ANDROID_FILES_DIR.set(root.clone());
     }
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let root = app.internal_data_path().ok_or("无法访问应用私有目录")?;
-        let pending = root.join("pending-uri.txt");
-        let uri = std::fs::read_to_string(&pending)
-            .ok()
-            .map(|value| value.trim().to_string());
-        let _ = std::fs::remove_file(&pending);
-        let files = if let Some(uri) = uri {
-            let bytes = android_read_uri(&uri)?;
-            let (_, files) = package::try_read_packed_bytes(&bytes)?;
-            let hash = format!("{:x}", sha2::Sha256::digest(uri.as_bytes()));
-            let directory = root.join("games").join(hash);
-            std::fs::create_dir_all(&directory)?;
-            std::env::set_current_dir(directory)?;
-            files
-        } else {
-            let file = std::path::PathBuf::from(std::fs::read_to_string(
-                root.join("selected-package.txt"),
-            )?);
-            let directory = file.parent().ok_or("无效的游戏路径")?;
-            let (_, files) = package::try_read_packed(&file)?;
-            std::fs::create_dir_all(directory.join("save"))?;
-            std::env::set_current_dir(directory)?;
-            files
-        };
-        let config: GameConfig = serde_json::from_slice(
-            files
-                .get(GAME_CONFIG_PATH)
-                .ok_or("包内缺少 assets/game.json")?,
-        )?;
-        if !files.contains_key(&config.get_index_path()) {
-            return Err("包内缺少入口剧情".into());
-        }
-        std::fs::create_dir_all("save")?;
-        assets::set_memory(files);
-        Ok(())
+        let root = root.clone().ok_or("无法访问应用私有目录")?;
+        launch_game(&root)
     })();
     if let Err(error) = result {
         let message = format!("无法打开游戏：{error}");
+        if let Some(root) = &root {
+            let _ = std::fs::write(root.join(STARTUP_ERROR), &message);
+        }
         let _ = eframe::run_native(
             "ngal-gui",
             options,
@@ -428,6 +414,80 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
 }
 
 #[cfg(target_os = "android")]
+const STARTUP_ERROR: &str = "startup-error.txt";
+
+/// 启动时确定工作目录与资源来源：
+/// 1. `selected-directory.txt`：外部真实目录（需要“所有文件访问”权限），
+///    直接以该目录为工作目录，资源和存档都在用户自己的目录里；
+/// 2. `pending-uri.txt`：系统文件选择器授权的共享文件，内存解密运行，
+///    存档写在应用私有目录（SAF 只给了读取权限）；
+/// 3. `selected-package.txt`：`.ngal`/`.zip` 的真实路径，存档写在包旁边。
+#[cfg(target_os = "android")]
+fn launch_game(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let directory_file = root.join("selected-directory.txt");
+    if let Ok(text) = std::fs::read_to_string(&directory_file) {
+        let _ = std::fs::remove_file(&directory_file);
+        let directory = std::path::PathBuf::from(text.trim());
+        if !directory.is_dir() {
+            return Err(format!(
+                "游戏目录不存在或无权访问：{}\n请在游戏库设置里重新授予“所有文件访问”权限。",
+                directory.display()
+            )
+            .into());
+        }
+        std::env::set_current_dir(&directory)?;
+        crate::assets::set_filesystem();
+        let config = std::fs::read("assets/game.json").map_err(|error| {
+            format!("{} 不是有效的游戏目录：缺少 assets/game.json（{error}）", directory.display())
+        })?;
+        let config: GameConfig = serde_json::from_slice(&config)?;
+        if !std::path::Path::new(&config.get_index_path()).exists() {
+            return Err(format!("缺少入口剧情：{}", config.get_index_path()).into());
+        }
+        std::fs::create_dir_all("save").map_err(|error| {
+            format!("无法在游戏目录写入 save（请确认存储权限）：{error}")
+        })?;
+        return Ok(());
+    }
+
+    let pending = root.join("pending-uri.txt");
+    let uri = std::fs::read_to_string(&pending)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let _ = std::fs::remove_file(&pending);
+    let files = if let Some(uri) = uri {
+        let bytes = android_read_uri(&uri)?;
+        let (_, files) = package::try_read_packed_bytes(&bytes)?;
+        let hash = format!("{:x}", sha2::Sha256::digest(uri.as_bytes()));
+        let directory = root.join("games").join(hash);
+        std::fs::create_dir_all(&directory)?;
+        std::env::set_current_dir(directory)?;
+        files
+    } else {
+        let file = std::path::PathBuf::from(std::fs::read_to_string(
+            root.join("selected-package.txt"),
+        )?);
+        let directory = file.parent().ok_or("无效的游戏路径")?;
+        let (_, files) = package::try_read_packed(&file)?;
+        std::fs::create_dir_all(directory.join("save"))?;
+        std::env::set_current_dir(directory)?;
+        files
+    };
+    let config: GameConfig = serde_json::from_slice(
+        files
+            .get(GAME_CONFIG_PATH)
+            .ok_or("包内缺少 assets/game.json")?,
+    )?;
+    if !files.contains_key(&config.get_index_path()) {
+        return Err("包内缺少入口剧情".into());
+    }
+    std::fs::create_dir_all("save")?;
+    crate::assets::set_memory(files);
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
 struct LaunchError(String);
 
 #[cfg(target_os = "android")]
@@ -435,8 +495,24 @@ impl eframe::App for LaunchError {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("ngal-gui");
-            ui.label(&self.0);
-            ui.label("请返回并重新选择 .ngal 文件。");
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .max_height(ui.available_height() - 96.0)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(&self.0).size(16.0));
+                });
+            ui.add_space(8.0);
+            ui.label(
+                "完整信息已写入应用私有目录的 startup-error.txt，可在「游戏库 → 设置 → 错误日志」查看。",
+            );
+            ui.horizontal(|ui| {
+                if ui.button("复制错误信息").clicked() {
+                    ctx.copy_text(self.0.clone());
+                }
+                if ui.button("返回游戏库").clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
         });
     }
 }

@@ -32,5 +32,69 @@ pub fn try_read_packed_bytes(
             files.insert(name, buffer);
         }
     }
-    Ok((version, files))
+    Ok((version, strip_common_prefix(files)))
+}
+
+/// 兼容“把工程文件夹整个压缩”的包：`标题/assets/game.json`。
+/// 若根目录没有 `assets/game.json`，而所有条目都在同一个顶层目录下，则去掉该层前缀。
+fn strip_common_prefix(files: PackedFiles) -> PackedFiles {
+    if files.contains_key("assets/game.json") {
+        return files;
+    }
+    let Some(first) = files.keys().next() else {
+        return files;
+    };
+    let Some((prefix, _)) = first.split_once('/') else {
+        return files;
+    };
+    let prefix = format!("{prefix}/");
+    if !files.keys().all(|name| name.starts_with(&prefix)) {
+        return files;
+    }
+    let start = prefix.len();
+    files
+        .into_iter()
+        .map(|(name, data)| (name[start..].to_string(), data))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str) -> (String, Vec<u8>) {
+        (path.to_string(), path.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn nested_project_folder_is_flattened() {
+        let files: PackedFiles = [
+            entry("我的游戏/assets/game.json"),
+            entry("我的游戏/assets/dialog/dialogue.ng"),
+        ]
+        .into_iter()
+        .collect();
+        let normalized = strip_common_prefix(files);
+        assert!(normalized.contains_key("assets/game.json"));
+        assert!(normalized.contains_key("assets/dialog/dialogue.ng"));
+    }
+
+    #[test]
+    fn root_layout_is_untouched() {
+        let files: PackedFiles = [
+            entry("assets/game.json"),
+            entry("我的游戏/assets/dialog/other.ng"),
+        ]
+        .into_iter()
+        .collect();
+        let normalized = strip_common_prefix(files);
+        assert!(normalized.contains_key("我的游戏/assets/dialog/other.ng"));
+    }
+
+    #[test]
+    fn archive_without_assets_is_untouched() {
+        let files: PackedFiles = [entry("readme.txt")].into_iter().collect();
+        let normalized = strip_common_prefix(files);
+        assert!(normalized.contains_key("readme.txt"));
+    }
 }

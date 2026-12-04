@@ -12,7 +12,7 @@ pub struct MemoryAssets {
 }
 
 pub enum ResourceSource {
-    #[cfg(not(target_os = "android"))]
+    /// 直接读取工作目录下的 assets/（桌面目录模式与 Android 外部目录模式）。
     FileSystem,
     Memory(Arc<MemoryAssets>),
 }
@@ -23,7 +23,6 @@ fn source_lock() -> &'static RwLock<Option<ResourceSource>> {
     SOURCE.get_or_init(|| RwLock::new(None))
 }
 
-#[cfg(not(target_os = "android"))]
 pub fn set_filesystem() {
     *source_lock().write().unwrap() = Some(ResourceSource::FileSystem);
 }
@@ -43,7 +42,6 @@ pub fn is_memory() -> bool {
 pub fn read_text(path: &str) -> Option<String> {
     let guard = source_lock().read().unwrap();
     match guard.as_ref()? {
-        #[cfg(not(target_os = "android"))]
         ResourceSource::FileSystem => std::fs::read_to_string(path).ok(),
         ResourceSource::Memory(memory) => memory
             .files
@@ -55,7 +53,6 @@ pub fn read_text(path: &str) -> Option<String> {
 pub fn read_bytes(path: &str) -> Option<Vec<u8>> {
     let guard = source_lock().read().unwrap();
     match guard.as_ref()? {
-        #[cfg(not(target_os = "android"))]
         ResourceSource::FileSystem => std::fs::read(path).ok(),
         ResourceSource::Memory(memory) => memory.files.get(path).cloned(),
     }
@@ -64,7 +61,6 @@ pub fn read_bytes(path: &str) -> Option<Vec<u8>> {
 pub fn exists(path: &str) -> bool {
     let guard = source_lock().read().unwrap();
     match guard.as_ref() {
-        #[cfg(not(target_os = "android"))]
         Some(ResourceSource::FileSystem) => Path::new(path).exists(),
         Some(ResourceSource::Memory(memory)) => memory.files.contains_key(path),
         None => Path::new(path).exists(),
@@ -76,7 +72,6 @@ pub fn exists(path: &str) -> bool {
 pub fn materialize(path: &str) -> Option<PathBuf> {
     let guard = source_lock().read().unwrap();
     match guard.as_ref()? {
-        #[cfg(not(target_os = "android"))]
         ResourceSource::FileSystem => {
             let p = Path::new(path);
             p.exists().then(|| p.to_path_buf())

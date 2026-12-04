@@ -6,7 +6,9 @@ pub const GAME_CONFIG_PATH: &str = "assets/game.json";
 
 /// 配置文件路径：目录模式用 assets/config.json，打包模式用 save/config.json。
 pub fn config_path() -> &'static str {
-    if crate::assets::is_memory() {
+    // 打包运行（内存资源）和 Android 外部目录运行都把设置放进 save/，
+    // 这样不会往游戏自己的 assets/ 里写入文件。
+    if crate::assets::is_memory() || cfg!(target_os = "android") {
         "save/config.json"
     } else {
         CONFIG_PATH
