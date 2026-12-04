@@ -1,0 +1,64 @@
+name: Android ARM64 APK
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+    tags:
+      - 'ngal-gui-*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: '28.2.13676358'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' "ndk;$NDK_VERSION"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
+      - name: Build Rust ARM64 library
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          cargo ndk -t arm64-v8a -p 26 -o android/app/build/generated/rustJniLibs build --release --locked --lib
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Assemble debug-signed APK
+        run: gradle -p android assembleDebug
+
+      - name: Verify ARM64 library and NativeActivity entry
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          lib="$RUNNER_TEMP/libngal_gui.so"
+          unzip -p "$apk" lib/arm64-v8a/libngal_gui.so > "$lib"
+          readelf -h "$lib" | grep 'Machine:.*AArch64'
+          readelf --dyn-syms --wide "$lib" | grep -E ' GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ngal-gui-android-arm64
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -1,11 +1,26 @@
 use crate::app::{NgalApp, Screen};
 use crate::save::SaveData;
-use crate::ui::dialog::draw_dialog;
+use crate::ui::dialog::{dialog_rect, draw_dialog};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Vec2};
 
 impl NgalApp {
     pub(crate) fn draw_game(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            #[cfg(target_os = "android")]
+            {
+                if self.video_skip_confirm {
+                    self.video_skip_confirm = false;
+                    return;
+                }
+                if self.hide_ui {
+                    self.hide_ui = false;
+                    return;
+                }
+                if self.show_log {
+                    self.show_log = false;
+                    return;
+                }
+            }
             if let Some(video) = &self.video {
                 video.pause();
             }
@@ -99,7 +114,7 @@ impl NgalApp {
                 let bottom = if self.hide_ui {
                     screen.bottom()
                 } else {
-                    screen.bottom() - screen.height() * 0.22 - 15.0
+                    dialog_rect(screen).top() + 5.0
                 };
                 for (index, portrait) in self.portraits.iter().enumerate() {
                     let Some(image) = portrait else { continue };
@@ -130,6 +145,7 @@ impl NgalApp {
                 if !self.hide_ui {
                     ui_interacted = draw_dialog(ui, screen, self, ctx);
 
+                    #[cfg(not(target_os = "android"))]
                     ui.painter().text(
                         Pos2::new(screen.right() - 16.0, screen.bottom() - 10.0),
                         Align2::RIGHT_BOTTOM,
@@ -137,6 +153,18 @@ impl NgalApp {
                         FontId::proportional(14.0),
                         Color32::from_gray(160),
                     );
+                } else if cfg!(target_os = "android") {
+                    let restore_rect = Rect::from_min_size(
+                        Pos2::new(screen.center().x - 68.0, screen.bottom() - 56.0),
+                        Vec2::new(136.0, 44.0),
+                    );
+                    if ui
+                        .put(restore_rect, egui::Button::new("恢复对话框"))
+                        .clicked()
+                    {
+                        self.hide_ui = false;
+                        ui_interacted = true;
+                    }
                 } else {
                     ui.painter().text(
                         Pos2::new(screen.center().x, screen.bottom() - 20.0),

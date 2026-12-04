@@ -417,6 +417,14 @@ impl NgalApp {
 
 /// 跨平台执行剧本中的 `$(...)` 命令：Windows 用 cmd，其他平台用 sh。
 fn run_shell_command(cmd: &str) -> std::io::Result<std::process::Output> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = cmd;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Android 不执行剧本 shell 命令",
+        ))
+    }
     #[cfg(windows)]
     {
         let mut command = std::process::Command::new("cmd");
@@ -425,7 +433,7 @@ fn run_shell_command(cmd: &str) -> std::io::Result<std::process::Output> {
         command.creation_flags(0x08000000);
         command.output()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         std::process::Command::new("sh").arg("-c").arg(cmd).output()
     }

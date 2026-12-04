@@ -24,6 +24,18 @@ irm https://raw.githubusercontent.com/nasyt233/ngal-gui/main/install.ps1 | iex
 
 没有参数时在当前目录运行游戏；也可以传目录或 `.ngal` 打包文件。
 
+## Android（ARM64）
+
+在 GitHub Actions 的 **Android ARM64 APK** 工作流中下载 `ngal-gui-android-arm64` 构建产物，解开产物压缩包后安装 `app-debug.apk`。工作流支持手动运行，并在 `main` 推送、拉取请求和 `ngal-gui-*` 标签推送时运行。APK 为调试签名，要求 Android 8.0 或更新版本以及 ARM64 设备。
+
+打开应用后用系统文件选择器导入 `.ngal`。加密包与标准 ZIP 包均支持。应用按包内容隔离存档与 `save/config.json`，重新导入相同文件可继续使用原有存档。游戏以横屏运行，设置和存读档可通过触控工具栏操作。
+
+Android 首版会提示并跳过 `video:`，剧本中的 `$(...)` 命令也停用。`rodio` 音频、系统软键盘、文件选择器和连续导入多个游戏仍需真机验证。
+
+APK 由 GitHub Actions 构建；仓库根目录运行 `workflow_dispatch`，或推送 `main`、拉取请求、`ngal-gui-*` 标签时触发。下载 `ngal-gui-android-arm64` artifact 解压安装。当前为 debug 签名测试包，不是 Play 商店 release APK。
+
+[Android 构建记录](https://github.com/nasyt233/ngal-gui/actions/workflows/android.yml)
+
 ## 命令行
 
 ```sh

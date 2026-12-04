@@ -1,0 +1,256 @@
+mod app;
+mod assets;
+mod audio;
+#[cfg(not(target_os = "android"))]
+mod cli;
+mod commands;
+mod config;
+mod crypto;
+mod defaults;
+mod fonts;
+mod game_logic;
+mod parser;
+mod save;
+mod texture;
+mod typewriter;
+mod ui;
+mod utils;
+#[cfg(not(target_os = "android"))]
+mod video;
+#[cfg(target_os = "android")]
+mod video {
+    pub struct VideoPlayer {
+        pub texture: Option<egui::TextureHandle>,
+        pub finished: bool,
+    }
+
+    impl VideoPlayer {
+        pub fn start(_: &str) -> Result<Self, String> {
+            Err("Android 版暂未支持视频播放".into())
+        }
+        pub fn update(&mut self, _: &egui::Context, _: f32) {}
+        pub fn pause(&self) {}
+        pub fn resume(&self) {}
+    }
+}
+
+mod screens {
+    pub mod game;
+    pub mod menu;
+    pub mod saveload;
+    pub mod settings;
+    pub mod splash;
+}
+
+use app::NgalApp;
+#[cfg(not(target_os = "android"))]
+use cli::{Args, Command};
+use config::{Config, GameConfig, GAME_CONFIG_PATH};
+use eframe::NativeOptions;
+#[cfg(target_os = "android")]
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
+
+#[cfg(not(target_os = "android"))]
+pub fn desktop_main() -> Result<(), eframe::Error> {
+    let args = Args::parse();
+
+    match args.command {
+        Command::Help => {
+            Args::print_help();
+            return Ok(());
+        }
+        Command::Version => {
+            Args::print_version();
+            return Ok(());
+        }
+        Command::New { dir } => {
+            commands::new_project(dir);
+            return Ok(());
+        }
+        Command::Status { dir, json } => {
+            commands::show_status(dir, json);
+            return Ok(());
+        }
+        Command::Build { dir, output, plain } => {
+            commands::build_project(dir, output, plain);
+            return Ok(());
+        }
+        Command::Info { file } => {
+            commands::show_info(file);
+            return Ok(());
+        }
+        Command::Run { target, debug } => {
+            if target
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ngal"))
+            {
+                commands::prepare_packed(&target, debug);
+            } else {
+                commands::prepare_project(&target);
+            }
+        }
+    }
+
+    hide_console_in_gui_mode();
+
+    run_gui(NativeOptions::default())
+}
+
+#[cfg(not(target_os = "android"))]
+fn run_gui(options: NativeOptions) -> Result<(), eframe::Error> {
+    run_gui_inner(options, None)
+}
+
+#[cfg(target_os = "android")]
+fn run_gui_android(options: NativeOptions, back: Arc<AtomicBool>) -> Result<(), eframe::Error> {
+    run_gui_inner(options, Some(back))
+}
+
+#[cfg(target_os = "android")]
+type BackHook = Arc<AtomicBool>;
+#[cfg(not(target_os = "android"))]
+type BackHook = ();
+
+fn run_gui_inner(mut options: NativeOptions, back: Option<BackHook>) -> Result<(), eframe::Error> {
+    let game_config = GameConfig::load_or_default(GAME_CONFIG_PATH);
+    let icon = load_icon(&game_config.get_logo_path());
+
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title(&game_config.title)
+        .with_inner_size([1280.0, 720.0]);
+
+    if let Some(icon_data) = icon {
+        viewport = viewport.with_icon(Arc::new(icon_data));
+    }
+
+    options.viewport = viewport;
+
+    let config_path = config::config_path().to_string();
+    let config = Config::load_or_default(&config_path);
+
+    let result = eframe::run_native(
+        &game_config.title,
+        options,
+        Box::new(move |cc| {
+            let app = NgalApp::new(cc, config, config_path);
+            #[cfg(target_os = "android")]
+            let app = {
+                let mut app = app;
+                if let Some(back) = back {
+                    app.set_android_back_flag(back);
+                }
+                app
+            };
+            #[cfg(not(target_os = "android"))]
+            let _ = back;
+            Ok(Box::new(app))
+        }),
+    );
+
+    #[cfg(not(target_os = "android"))]
+    assets::cleanup_cache();
+    result
+}
+
+/// GUI 模式不需要控制台窗口；CLI 子命令则保留控制台以输出信息。
+#[cfg(windows)]
+fn hide_console_in_gui_mode() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FreeConsole() -> i32;
+    }
+    // SAFETY: FreeConsole 仅解除控制台关联，无参数、无内存风险。
+    unsafe {
+        let _ = FreeConsole();
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "android")))]
+fn hide_console_in_gui_mode() {}
+
+fn load_icon(path: &str) -> Option<egui::IconData> {
+    let bytes = assets::read_bytes(path)?;
+    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_BACK: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_nativeBackPressed(
+    _env: *mut jni::sys::JNIEnv,
+    _activity: jni::sys::jobject,
+) {
+    if let Some(back) = ANDROID_BACK.get() {
+        back.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let options = NativeOptions {
+        android_app: Some(app.clone()),
+        ..Default::default()
+    };
+    let back = ANDROID_BACK
+        .get_or_init(|| Arc::new(AtomicBool::new(false)))
+        .clone();
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let root = app.internal_data_path().ok_or("无法访问应用私有目录")?;
+        let file =
+            std::path::PathBuf::from(std::fs::read_to_string(root.join("selected-package.txt"))?);
+        let directory = file.parent().ok_or("无效的游戏路径")?;
+        let (_, files) = commands::try_read_packed(&file)?;
+        let config: GameConfig = serde_json::from_slice(
+            files
+                .get(GAME_CONFIG_PATH)
+                .ok_or("包内缺少 assets/game.json")?,
+        )?;
+        if !files.contains_key(&config.get_index_path()) {
+            return Err("包内缺少入口剧情".into());
+        }
+        std::fs::create_dir_all(directory.join("save"))?;
+        std::env::set_current_dir(directory)?;
+        assets::set_memory(files);
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let message = format!("无法打开游戏：{error}");
+        let _ = eframe::run_native(
+            "ngal-gui",
+            options,
+            Box::new(move |cc| {
+                crate::fonts::load_system_cjk_font(&cc.egui_ctx);
+                Ok(Box::new(LaunchError(message)))
+            }),
+        );
+    } else {
+        let _ = run_gui_android(options, back);
+    }
+}
+
+#[cfg(target_os = "android")]
+struct LaunchError(String);
+
+#[cfg(target_os = "android")]
+impl eframe::App for LaunchError {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("ngal-gui");
+            ui.label(&self.0);
+            ui.label("请返回并重新选择 .ngal 文件。");
+        });
+    }
+}

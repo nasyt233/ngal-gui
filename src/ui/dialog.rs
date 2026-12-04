@@ -5,6 +5,23 @@ use eframe::egui::{
     self, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 
+pub fn dialog_rect(screen: Rect) -> Rect {
+    let (height, margin) = if cfg!(target_os = "android") || screen.width() < 640.0 {
+        (
+            (screen.height() * 0.27)
+                .max(180.0)
+                .min(screen.height() * 0.65),
+            (screen.width() * 0.025).clamp(8.0, 16.0),
+        )
+    } else {
+        (screen.height() * 0.22, 20.0)
+    };
+    Rect::from_min_max(
+        Pos2::new(screen.left() + margin, screen.bottom() - height - margin),
+        Pos2::new(screen.right() - margin, screen.bottom() - margin),
+    )
+}
+
 pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Context) -> bool {
     if app.line_index >= app.parser.nodes.len() {
         app.screen = Screen::Menu;
@@ -20,10 +37,12 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     // ==========================================
     // 0. 如果开启了历史记录面板（Log / Backlog）
     // ==========================================
+    let touch = cfg!(target_os = "android");
     if app.show_log {
+        let margin = (screen.width().min(screen.height()) * 0.06).clamp(8.0, 40.0);
         let log_rect = Rect::from_min_max(
-            Pos2::new(screen.left() + 40.0, screen.top() + 40.0),
-            Pos2::new(screen.right() - 40.0, screen.bottom() - 40.0),
+            Pos2::new(screen.left() + margin, screen.top() + margin),
+            Pos2::new(screen.right() - margin, screen.bottom() - margin),
         );
 
         // 半透明毛玻璃背景遮罩
@@ -44,17 +63,20 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         let mut close_log = false;
         let mut jump_target_index: Option<usize> = None;
 
-        ui.allocate_new_ui(UiBuilder::new().max_rect(log_rect.shrink(24.0)), |ui| {
+        ui.allocate_new_ui(UiBuilder::new().max_rect(log_rect.shrink(12.0)), |ui| {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("对话历史 (Backlog) - 点击记录可直接跳转回溯")
+                    RichText::new("对话历史")
                         .size(16.0)
                         .strong()
                         .color(Color32::from_rgb(255, 220, 90)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .button(RichText::new("✖ 关闭").size(14.0).color(Color32::WHITE))
+                        .add_sized(
+                            [64.0, if touch { 44.0 } else { 24.0 }],
+                            egui::Button::new("关闭"),
+                        )
                         .clicked()
                     {
                         close_log = true;
@@ -67,7 +89,7 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
 
             // 滚动区域展示历史记录
             egui::ScrollArea::vertical()
-                .max_height(log_rect.height() - 80.0)
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     for (idx, (speaker, text)) in app.history.iter().enumerate() {
                         ui.horizontal(|ui| {
@@ -124,15 +146,8 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     // ==========================================
     // 1. 底层：对话框与工具菜单
     // ==========================================
-    let box_height = screen.height() * 0.22;
-    let margin = 20.0;
-    let mut dialog_rect = Rect::from_min_max(
-        Pos2::new(
-            screen.left() + margin,
-            screen.bottom() - box_height - margin,
-        ),
-        Pos2::new(screen.right() - margin, screen.bottom() - margin),
-    );
+    let mut dialog_rect = dialog_rect(screen);
+    let box_height = dialog_rect.height();
 
     let name_x = dialog_rect.left();
     if let Some((head, texture)) = app
@@ -218,8 +233,11 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     );
 
     // Keep dialogue full-width and anchor the persistent toolbar to its lower-right.
-    let content_rect = dialog_rect.shrink(18.0);
-    let toolbar_height = if content_rect.width() < 520.0 {
+    let content_rect = dialog_rect.shrink(if touch { 8.0 } else { 18.0 });
+    let toolbar_height = if touch {
+        let columns = ((content_rect.width() + 4.0) / 76.0).floor().max(1.0) as usize;
+        48.0 * 9_usize.div_ceil(columns) as f32
+    } else if content_rect.width() < 520.0 {
         56.0
     } else {
         28.0
@@ -245,14 +263,22 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         } else {
             app.typewriter.visible_text().to_string()
         };
-        ui.add(
-            egui::Label::new(
-                RichText::new(display_text)
-                    .size(app.config.dialog_font_size)
-                    .color(Color32::from_rgb(240, 240, 240)),
-            )
-            .wrap(),
-        );
+        let label = egui::Label::new(
+            RichText::new(display_text)
+                .size(app.config.dialog_font_size)
+                .color(Color32::from_rgb(240, 240, 240)),
+        )
+        .wrap();
+        if touch {
+            egui::ScrollArea::vertical()
+                .id_salt(app.line_index)
+                .max_height(text_rect.height())
+                .show(ui, |ui| {
+                    ui.add(label.selectable(false));
+                });
+        } else {
+            ui.add(label);
+        }
     });
 
     let toolbar_rect = Rect::from_min_max(
@@ -262,10 +288,18 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         ),
         content_rect.max,
     );
-    ui.allocate_new_ui(UiBuilder::new().max_rect(toolbar_rect), |ui| {
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    let toolbar_builder = UiBuilder::new().max_rect(toolbar_rect);
+    let modal_open = app.waiting_input || !app.parser.nodes[app.line_index].choices.is_empty();
+    let toolbar_builder = if touch && modal_open {
+        toolbar_builder.disabled()
+    } else {
+        toolbar_builder
+    };
+    ui.allocate_new_ui(toolbar_builder, |ui| {
+        let mut draw_controls = |ui: &mut Ui| {
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                |ui| {
                     let accent = app.config.accent_color();
                     let hover_time = ctx.input(|input| input.time) as f32;
                     ui.ctx()
@@ -276,13 +310,24 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                         } else {
                             label.to_owned()
                         };
+                        if touch {
+                            let text = RichText::new(text).size(12.0).color(if active {
+                                Color32::from_rgb(accent.0, accent.1, accent.2)
+                            } else {
+                                Color32::WHITE
+                            });
+                            return ui
+                                .add_sized(
+                                    [72.0, 44.0],
+                                    egui::Button::new(text).wrap_mode(egui::TextWrapMode::Truncate),
+                                )
+                                .clicked();
+                        }
                         let response = ui
                             .add(
                                 egui::Label::new(RichText::new(text).size(12.0).strong().color(
                                     if active {
-                                        {
-                                            Color32::from_rgb(accent.0, accent.1, accent.2)
-                                        }
+                                        Color32::from_rgb(accent.0, accent.1, accent.2)
                                     } else {
                                         Color32::from_rgb(235, 240, 238)
                                             .gamma_multiply(0.92 + 0.08 * (hover_time.sin().abs()))
@@ -302,6 +347,7 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
 
                     if toolbar_btn(ui, "Settings", false) {
                         interacted = true;
+                        app.last_screen = Screen::Game;
                         app.screen = Screen::Settings;
                     }
                     if toolbar_btn(ui, "Save", false) {
@@ -346,9 +392,19 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                         interacted = true;
                         app.auto_play = !app.auto_play;
                     }
-                });
-            });
-        });
+                    if touch && toolbar_btn(ui, "Hide UI", false) {
+                        interacted = true;
+                        app.hide_ui = true;
+                    }
+                },
+            );
+        };
+        if touch {
+            ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+            draw_controls(ui);
+        } else {
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::RIGHT), draw_controls);
+        }
     });
 
     // ==========================================
@@ -359,8 +415,15 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     };
     if !current_node.choices.is_empty() {
         let choices = current_node.choices.clone();
-        let box_height = (choices.len() as f32 * 46.0) + 70.0;
-        let center_rect = Rect::from_center_size(screen.center(), Vec2::new(480.0, box_height));
+        let row_height = if touch { 44.0 } else { 38.0 };
+        let box_height = (choices.len() as f32 * (row_height + 8.0)) + 76.0;
+        let center_rect = Rect::from_center_size(
+            screen.center(),
+            Vec2::new(
+                480.0_f32.min(screen.width() - 16.0),
+                box_height.min(screen.height() - 16.0),
+            ),
+        );
 
         ui.painter()
             .rect_filled(screen, 0.0, Color32::from_black_alpha(100));
@@ -386,24 +449,36 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                         .color(Color32::from_rgb(255, 220, 90)),
                 );
                 ui.add_space(14.0);
-                for (text, target) in choices {
-                    let btn = ui.add_sized(
-                        Vec2::new(400.0, 38.0),
-                        egui::Button::new(RichText::new(&text).size(16.0).color(Color32::WHITE)),
-                    );
-                    if btn.clicked() {
-                        interacted = true;
-                        app.jump_to_label(&target, ctx);
-                    }
-                    ui.add_space(6.0);
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt(app.line_index)
+                    .show(ui, |ui| {
+                        for (text, target) in choices {
+                            let btn = ui.add_sized(
+                                Vec2::new(ui.available_width().min(400.0), row_height),
+                                egui::Button::new(
+                                    RichText::new(&text).size(16.0).color(Color32::WHITE),
+                                )
+                                .wrap(),
+                            );
+                            if btn.clicked() {
+                                app.jump_to_label(&target, ctx);
+                            }
+                            ui.add_space(6.0);
+                        }
+                    });
             });
         });
-        return interacted;
+        return true;
     }
 
     if app.waiting_input {
-        let center_rect = Rect::from_center_size(screen.center(), Vec2::new(440.0, 160.0));
+        let center_rect = Rect::from_center_size(
+            screen.center(),
+            Vec2::new(
+                440.0_f32.min(screen.width() - 16.0),
+                200.0_f32.min(screen.height() - 16.0),
+            ),
+        );
 
         ui.painter()
             .rect_filled(screen, 0.0, Color32::from_black_alpha(100));
@@ -421,45 +496,46 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
         );
 
         ui.allocate_new_ui(UiBuilder::new().max_rect(center_rect.shrink(20.0)), |ui| {
-            ui.vertical_centered(|ui| {
-                let prompt_title = if app.input_prompt.is_empty() {
-                    "请输入内容"
-                } else {
-                    &app.input_prompt
-                };
-                ui.label(
-                    RichText::new(prompt_title)
-                        .size(18.0)
-                        .strong()
-                        .color(Color32::from_rgb(255, 220, 90)),
-                );
-                ui.add_space(16.0);
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut app.input_buffer)
-                        .desired_width(360.0)
-                        .font(FontId::proportional(16.0)),
-                );
-                ui.add_space(16.0);
-                if ui
-                    .add_sized(
-                        Vec2::new(120.0, 32.0),
-                        egui::Button::new(RichText::new("确定").size(15.0)),
-                    )
-                    .clicked()
-                    || (resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)))
-                {
-                    if !app.input_buffer.is_empty() {
-                        app.parser
-                            .variables
-                            .insert(app.input_var_name.clone(), app.input_buffer.clone());
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    let prompt_title = if app.input_prompt.is_empty() {
+                        "请输入内容"
+                    } else {
+                        &app.input_prompt
+                    };
+                    ui.label(
+                        RichText::new(prompt_title)
+                            .size(18.0)
+                            .strong()
+                            .color(Color32::from_rgb(255, 220, 90)),
+                    );
+                    ui.add_space(16.0);
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut app.input_buffer)
+                            .desired_width(ui.available_width().min(360.0))
+                            .font(FontId::proportional(16.0)),
+                    );
+                    ui.add_space(16.0);
+                    if ui
+                        .add_sized(
+                            Vec2::new(120.0, if touch { 44.0 } else { 32.0 }),
+                            egui::Button::new(RichText::new("确定").size(15.0)),
+                        )
+                        .clicked()
+                        || (resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        if !app.input_buffer.is_empty() {
+                            app.parser
+                                .variables
+                                .insert(app.input_var_name.clone(), app.input_buffer.clone());
+                        }
+                        app.waiting_input = false;
+                        app.advance(ctx);
                     }
-                    app.waiting_input = false;
-                    app.advance(ctx);
-                    interacted = true;
-                }
+                });
             });
         });
-        return interacted;
+        return true;
     }
     interacted
 }

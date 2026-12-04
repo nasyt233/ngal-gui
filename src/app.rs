@@ -7,6 +7,10 @@ use crate::typewriter::Typewriter;
 use crate::utils::ensure_asset_structure;
 use eframe::egui;
 use std::collections::HashMap;
+#[cfg(target_os = "android")]
+use std::sync::atomic::AtomicBool;
+#[cfg(target_os = "android")]
+use std::sync::Arc;
 
 #[derive(PartialEq, Clone, Copy)]
 pub enum Screen {
@@ -64,6 +68,8 @@ pub struct NgalApp {
     pub(crate) input_var_name: String,
 
     pub(crate) sleep_timer: f32,
+    #[cfg(target_os = "android")]
+    pub(crate) android_back: Option<Arc<AtomicBool>>,
 
     pub(crate) splash_index: usize,
     pub(crate) splash_timer: f32,
@@ -129,6 +135,8 @@ impl NgalApp {
             input_var_name: String::new(),
             input_prompt: String::new(),
             sleep_timer: 0.0,
+            #[cfg(target_os = "android")]
+            android_back: None,
             splash_index: 0,
             splash_timer: 0.0,
             splash_textures: HashMap::new(),
@@ -136,8 +144,33 @@ impl NgalApp {
     }
 }
 
+#[cfg(target_os = "android")]
+impl NgalApp {
+    pub fn set_android_back_flag(&mut self, flag: Arc<AtomicBool>) {
+        self.android_back = Some(flag);
+    }
+}
+
 impl eframe::App for NgalApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        #[cfg(target_os = "android")]
+        if self
+            .android_back
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, std::sync::atomic::Ordering::AcqRel))
+        {
+            ctx.input_mut(|input| {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: Some(egui::Key::Escape),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            });
+        }
         match self.screen {
             Screen::Splash => self.draw_splash(ctx),
             Screen::Menu => self.draw_menu(ctx),

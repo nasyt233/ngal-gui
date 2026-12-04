@@ -21,6 +21,14 @@ rodio = { version = "0.21.1", default-features = false, features = ["playback", 
 zip = { version = "9", default-features = false, features = ["deflate"] }
 chacha20poly1305 = "0.10"
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.31", features = ["android-native-activity"] }
+winit = { version = "0.30", default-features = false }
+jni = "0.21"
+
 [profile.release]
 lto = true
 opt-level = "z"

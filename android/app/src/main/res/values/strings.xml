@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ngal-gui</string>
+    <string name="open_package">Open .ngal package</string>
+    <string name="importing_package">Importing package…</string>
+    <string name="invalid_package">Select a file ending in .ngal.</string>
+    <string name="package_import_failed">Could not import the selected package.</string>
+    <string name="picker_unavailable">No system file picker is available.</string>
+</resources>

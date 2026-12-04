@@ -2117,9 +2117,11 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "jni 0.21.1",
  "rodio",
  "serde",
  "serde_json",
+ "winit",
  "zip",
 ]
 

@@ -20,6 +20,12 @@ pub fn load_system_cjk_font(ctx: &Context) -> bool {
         }
     }
 
+    #[cfg(target_os = "android")]
+    candidates.extend([
+        "/system/fonts/NotoSansCJK-Regular.ttc".to_owned(),
+        "/system/fonts/NotoSansSC-Regular.otf".to_owned(),
+    ]);
+
     candidates.extend(
         [
             // Debian / Ubuntu / Kali
