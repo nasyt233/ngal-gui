@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
@@ -979,6 +980,8 @@ public final class PackagePickerActivity extends Activity {
     private static String baseName(String name) { return name.substring(0, name.lastIndexOf('.')); }
     private boolean active() { return !isFinishing() && !isDestroyed(); }
     private void showError(int message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
+
+    private void showError(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
 
     private void openFailed(String message) {
         if (!active()) return;
