@@ -107,12 +107,36 @@ fn run_gui(options: NativeOptions) -> Result<(), eframe::Error> {
 }
 
 #[cfg(target_os = "android")]
-fn run_gui_android(options: NativeOptions, back: Arc<AtomicBool>) -> Result<(), eframe::Error> {
-    run_gui_inner(options, Some(back))
+fn run_gui_android(
+    options: NativeOptions,
+    back: Arc<AtomicBool>,
+    exit: Arc<AtomicBool>,
+) -> Result<(), eframe::Error> {
+    let in_game = ANDROID_IN_GAME
+        .get_or_init(|| Arc::new(AtomicBool::new(false)))
+        .clone();
+    let back_state = ANDROID_BACK.get_or_init(|| back.clone()).clone();
+    let exit_state = ANDROID_EXIT.get_or_init(|| exit.clone()).clone();
+    run_gui_inner(
+        options,
+        Some((
+            back_state,
+            exit_state,
+            in_game,
+            ANDROID_IME_RESULT.get_or_init(Default::default).clone(),
+            ANDROID_IME_REQUEST.get_or_init(Default::default).clone(),
+        )),
+    )
 }
 
 #[cfg(target_os = "android")]
-type BackHook = Arc<AtomicBool>;
+type BackHook = (
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<std::sync::Mutex<Option<String>>>,
+    Arc<AtomicBool>,
+);
 #[cfg(not(target_os = "android"))]
 type BackHook = ();
 
@@ -141,8 +165,8 @@ fn run_gui_inner(mut options: NativeOptions, back: Option<BackHook>) -> Result<(
             #[cfg(target_os = "android")]
             let app = {
                 let mut app = app;
-                if let Some(back) = back {
-                    app.set_android_back_flag(back);
+                if let Some((back, exit, in_game, ime_result, ime_request)) = back {
+                    app.set_android_back_flags(back, exit, in_game, ime_result, ime_request);
                 }
                 app
             };
@@ -188,15 +212,86 @@ fn load_icon(path: &str) -> Option<egui::IconData> {
 
 #[cfg(target_os = "android")]
 static ANDROID_BACK: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_EXIT: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_IN_GAME: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_IME_RESULT: OnceLock<Arc<std::sync::Mutex<Option<String>>>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_IME_REQUEST: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_JAVA_VM: OnceLock<usize> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_ACTIVITY: OnceLock<usize> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_request_ime(initial: &str) {
+    let (Some(vm), Some(activity)) = (ANDROID_JAVA_VM.get(), ANDROID_ACTIVITY.get()) else {
+        return;
+    };
+    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(*vm as *mut jni::sys::JavaVM) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+    let Ok(activity) = (unsafe {
+        env.new_local_ref(jni::objects::JObject::from_raw(
+            *activity as jni::sys::jobject,
+        ))
+    }) else {
+        return;
+    };
+    let Ok(text) = env.new_string(initial) else {
+        return;
+    };
+    let _ = env.call_method(
+        activity,
+        "showNativeInput",
+        "(Ljava/lang/String;)V",
+        &[(&text).into()],
+    );
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_nativeTextInputResult(
+    mut env: jni::JNIEnv<'_>,
+    _activity: jni::objects::JObject<'_>,
+    text: jni::objects::JString<'_>,
+) {
+    if let (Some(result), Some(request)) = (ANDROID_IME_RESULT.get(), ANDROID_IME_REQUEST.get()) {
+        if !text.is_null() {
+            if let Ok(text) = env.get_string(&text) {
+                if let Ok(mut slot) = result.lock() {
+                    *slot = Some(text.into());
+                }
+            }
+        }
+        request.store(false, Ordering::Release);
+    }
+}
 
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_nativeBackPressed(
     _env: *mut jni::sys::JNIEnv,
     _activity: jni::sys::jobject,
-) {
-    if let Some(back) = ANDROID_BACK.get() {
-        back.store(true, Ordering::Release);
+) -> jni::sys::jboolean {
+    let in_game = ANDROID_IN_GAME
+        .get()
+        .is_some_and(|state| state.load(Ordering::Acquire));
+    if in_game {
+        if let Some(back) = ANDROID_BACK.get() {
+            back.store(true, Ordering::Release);
+        }
+        jni::sys::JNI_TRUE
+    } else {
+        if let Some(exit) = ANDROID_EXIT.get() {
+            exit.store(true, Ordering::Release);
+        }
+        jni::sys::JNI_FALSE
     }
 }
 
@@ -207,6 +302,10 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         android_app: Some(app.clone()),
         ..Default::default()
     };
+    let vm_ptr = app.vm_as_ptr() as usize;
+    let activity_ptr = app.activity_as_ptr() as usize;
+    let _ = ANDROID_JAVA_VM.set(vm_ptr);
+    let _ = ANDROID_ACTIVITY.set(activity_ptr);
     let back = ANDROID_BACK
         .get_or_init(|| Arc::new(AtomicBool::new(false)))
         .clone();
@@ -240,8 +339,10 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
             }),
         );
     } else {
-        let _ = run_gui_android(options, back);
+        let _ = run_gui_android(options, back, Arc::new(AtomicBool::new(false)));
     }
+    // The launcher lives in a separate process; winit cannot recreate its event loop here.
+    std::process::exit(0);
 }
 
 #[cfg(target_os = "android")]

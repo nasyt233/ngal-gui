@@ -162,47 +162,25 @@ public final class PackagePickerActivity extends Activity {
         if (request == PICK_PACKAGE) {
             openGame(new Game(null, null, uri, null), true);
         } else if (request == PICK_FOLDER) {
-            Uri selected = ensureNgalSubfolder(uri);
             String previous = preferences().getString(FOLDER_URI, null);
+            int grantFlags = data.getFlags() & READ;
+            if (grantFlags == 0) {
+                Toast.makeText(this, "系统没有授予目录读取权限，请重试并允许访问。", Toast.LENGTH_LONG).show();
+                return;
+            }
             try {
-                getContentResolver().takePersistableUriPermission(selected, READ);
-                preferences().edit().putString(FOLDER_URI, selected.toString()).apply();
+                getContentResolver().takePersistableUriPermission(uri, grantFlags);
+                preferences().edit().putString(FOLDER_URI, uri.toString()).apply();
             } catch (SecurityException e) {
                 Toast.makeText(this, "无法保留共享目录的访问权限，请重新选择。", Toast.LENGTH_LONG).show();
                 return;
             }
-            if (previous != null && !previous.equals(selected.toString())) {
+            if (previous != null && !previous.equals(uri.toString())) {
                 try { getContentResolver().releasePersistableUriPermission(Uri.parse(previous), READ); }
                 catch (SecurityException ignored) { /* Already revoked. */ }
             }
             scanGames();
         }
-    }
-
-    private Uri ensureNgalSubfolder(Uri selectedTree) {
-        try {
-            String rootId = DocumentsContract.getTreeDocumentId(selectedTree);
-            Uri root = DocumentsContract.buildDocumentUriUsingTree(selectedTree, rootId);
-            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(selectedTree, rootId);
-            try (Cursor cursor = getContentResolver().query(children,
-                    new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                            DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
-                if (cursor != null) while (cursor.moveToNext()) {
-                    if ("ngal".equalsIgnoreCase(cursor.getString(1))
-                            && DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
-                        return DocumentsContract.buildTreeDocumentUri(selectedTree.getAuthority(), cursor.getString(0));
-                    }
-                }
-            }
-            Uri created = DocumentsContract.createDocument(getContentResolver(), root,
-                    DocumentsContract.Document.MIME_TYPE_DIR, "ngal");
-            if (created != null) return DocumentsContract.buildTreeDocumentUri(selectedTree.getAuthority(),
-                    DocumentsContract.getDocumentId(created));
-        } catch (Exception error) {
-            Log.i(TAG, "Provider cannot create the ngal child; scan the selected tree", error);
-        }
-        return selectedTree;
     }
 
     private void scanGames() {

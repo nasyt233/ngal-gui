@@ -479,13 +479,23 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
     }
 
     if app.waiting_input {
-        let center_rect = Rect::from_center_size(
-            screen.center(),
-            Vec2::new(
-                440.0_f32.min(screen.width() - 16.0),
-                200.0_f32.min(screen.height() - 16.0),
-            ),
+        let dialog_size = Vec2::new(
+            440.0_f32.min(screen.width() - 16.0),
+            if touch {
+                (screen.height() * 0.42).clamp(150.0, 260.0)
+            } else {
+                200.0_f32.min(screen.height() - 16.0)
+            },
         );
+        let dialog_center = Pos2::new(
+            screen.center().x,
+            if touch {
+                screen.top() + dialog_size.y * 0.6
+            } else {
+                screen.center().y
+            },
+        );
+        let center_rect = Rect::from_center_size(dialog_center, dialog_size);
 
         ui.painter()
             .rect_filled(screen, 0.0, Color32::from_black_alpha(100));
@@ -517,11 +527,30 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                             .color(Color32::from_rgb(255, 220, 90)),
                     );
                     ui.add_space(16.0);
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut app.input_buffer)
-                            .desired_width(ui.available_width().min(360.0))
-                            .font(FontId::proportional(16.0)),
-                    );
+                    #[cfg(target_os = "android")]
+                    let enter = {
+                        let label = if app.input_buffer.is_empty() {
+                            "点击输入"
+                        } else {
+                            &app.input_buffer
+                        };
+                        if ui.button(label).clicked() {
+                            if let Some(request) = &app.android_ime_request {
+                                if !request.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                                    crate::android_request_ime(&app.input_buffer);
+                                }
+                            }
+                        }
+                        false
+                    };
+                    #[cfg(not(target_os = "android"))]
+                    let enter = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut app.input_buffer)
+                                .desired_width(ui.available_width().min(360.0)),
+                        )
+                        .lost_focus()
+                        && ctx.input(|i| i.key_pressed(egui::Key::Enter));
                     ui.add_space(16.0);
                     if ui
                         .add_sized(
@@ -529,7 +558,7 @@ pub fn draw_dialog(ui: &mut Ui, screen: Rect, app: &mut NgalApp, ctx: &egui::Con
                             egui::Button::new(RichText::new("确定").size(15.0)),
                         )
                         .clicked()
-                        || (resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)))
+                        || enter
                     {
                         if !app.input_buffer.is_empty() {
                             app.parser

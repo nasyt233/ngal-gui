@@ -70,6 +70,14 @@ pub struct NgalApp {
     pub(crate) sleep_timer: f32,
     #[cfg(target_os = "android")]
     pub(crate) android_back: Option<Arc<AtomicBool>>,
+    #[cfg(target_os = "android")]
+    pub(crate) android_exit: Option<Arc<AtomicBool>>,
+    #[cfg(target_os = "android")]
+    pub(crate) android_in_game: Option<Arc<AtomicBool>>,
+    #[cfg(target_os = "android")]
+    pub(crate) android_ime_result: Option<Arc<std::sync::Mutex<Option<String>>>>,
+    #[cfg(target_os = "android")]
+    pub(crate) android_ime_request: Option<Arc<AtomicBool>>,
 
     pub(crate) splash_index: usize,
     pub(crate) splash_timer: f32,
@@ -137,6 +145,14 @@ impl NgalApp {
             sleep_timer: 0.0,
             #[cfg(target_os = "android")]
             android_back: None,
+            #[cfg(target_os = "android")]
+            android_exit: None,
+            #[cfg(target_os = "android")]
+            android_in_game: None,
+            #[cfg(target_os = "android")]
+            android_ime_result: None,
+            #[cfg(target_os = "android")]
+            android_ime_request: None,
             splash_index: 0,
             splash_timer: 0.0,
             splash_textures: HashMap::new(),
@@ -146,8 +162,19 @@ impl NgalApp {
 
 #[cfg(target_os = "android")]
 impl NgalApp {
-    pub fn set_android_back_flag(&mut self, flag: Arc<AtomicBool>) {
+    pub fn set_android_back_flags(
+        &mut self,
+        flag: Arc<AtomicBool>,
+        exit: Arc<AtomicBool>,
+        in_game: Arc<AtomicBool>,
+        ime_result: Arc<std::sync::Mutex<Option<String>>>,
+        ime_request: Arc<AtomicBool>,
+    ) {
         self.android_back = Some(flag);
+        self.android_exit = Some(exit);
+        self.android_in_game = Some(in_game);
+        self.android_ime_result = Some(ime_result);
+        self.android_ime_request = Some(ime_request);
     }
 }
 
@@ -155,6 +182,30 @@ impl eframe::App for NgalApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "android")]
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        #[cfg(target_os = "android")]
+        if let Some(state) = &self.android_in_game {
+            state.store(
+                self.screen == Screen::Game,
+                std::sync::atomic::Ordering::Release,
+            );
+        }
+        #[cfg(target_os = "android")]
+        if self
+            .android_exit
+            .as_ref()
+            .is_some_and(|flag| flag.swap(false, std::sync::atomic::Ordering::AcqRel))
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if let Some(result) = self
+            .android_ime_result
+            .as_ref()
+            .and_then(|result| result.lock().ok()?.take())
+        {
+            self.input_buffer = result;
+        }
         #[cfg(target_os = "android")]
         if self
             .android_back
