@@ -50,6 +50,8 @@ use cli::{Args, Command};
 use config::{Config, GameConfig, GAME_CONFIG_PATH};
 use eframe::NativeOptions;
 #[cfg(target_os = "android")]
+use sha2::Digest;
+#[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 #[cfg(target_os = "android")]
@@ -107,23 +109,22 @@ fn run_gui(options: NativeOptions) -> Result<(), eframe::Error> {
 }
 
 #[cfg(target_os = "android")]
-fn run_gui_android(
-    options: NativeOptions,
-    back: Arc<AtomicBool>,
-    exit: Arc<AtomicBool>,
-) -> Result<(), eframe::Error> {
+fn run_gui_android(options: NativeOptions) -> Result<(), eframe::Error> {
     let in_game = ANDROID_IN_GAME
         .get_or_init(|| Arc::new(AtomicBool::new(false)))
         .clone();
-    let back_state = ANDROID_BACK.get_or_init(|| back.clone()).clone();
-    let exit_state = ANDROID_EXIT.get_or_init(|| exit.clone()).clone();
+    let back_state = ANDROID_BACK
+        .get_or_init(|| Arc::new(AtomicBool::new(false)))
+        .clone();
+    let exit_state = ANDROID_EXIT
+        .get_or_init(|| Arc::new(AtomicBool::new(false)))
+        .clone();
     run_gui_inner(
         options,
         Some((
             back_state,
             exit_state,
             in_game,
-            ANDROID_IME_RESULT.get_or_init(Default::default).clone(),
             ANDROID_IME_REQUEST.get_or_init(Default::default).clone(),
         )),
     )
@@ -134,7 +135,6 @@ type BackHook = (
     Arc<AtomicBool>,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
-    Arc<std::sync::Mutex<Option<String>>>,
     Arc<AtomicBool>,
 );
 #[cfg(not(target_os = "android"))]
@@ -165,8 +165,8 @@ fn run_gui_inner(mut options: NativeOptions, back: Option<BackHook>) -> Result<(
             #[cfg(target_os = "android")]
             let app = {
                 let mut app = app;
-                if let Some((back, exit, in_game, ime_result, ime_request)) = back {
-                    app.set_android_back_flags(back, exit, in_game, ime_result, ime_request);
+                if let Some((back, exit, in_game, ime_request)) = back {
+                    app.set_android_back_flags(back, exit, in_game, ime_request);
                 }
                 app
             };
@@ -217,13 +217,51 @@ static ANDROID_EXIT: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 #[cfg(target_os = "android")]
 static ANDROID_IN_GAME: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 #[cfg(target_os = "android")]
-static ANDROID_IME_RESULT: OnceLock<Arc<std::sync::Mutex<Option<String>>>> = OnceLock::new();
+static ANDROID_FILES_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+#[cfg(target_os = "android")]
 #[cfg(target_os = "android")]
 static ANDROID_IME_REQUEST: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 #[cfg(target_os = "android")]
 static ANDROID_JAVA_VM: OnceLock<usize> = OnceLock::new();
 #[cfg(target_os = "android")]
 static ANDROID_ACTIVITY: OnceLock<usize> = OnceLock::new();
+#[cfg(target_os = "android")]
+static ANDROID_PACKAGE_BYTES: OnceLock<std::sync::Mutex<Option<Vec<u8>>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn android_read_uri(uri: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let (Some(vm), Some(activity)) = (ANDROID_JAVA_VM.get(), ANDROID_ACTIVITY.get()) else {
+        return Err("Android Activity 不可用".into());
+    };
+    let vm = unsafe { jni::JavaVM::from_raw(*vm as *mut jni::sys::JavaVM)? };
+    let mut env = vm.attach_current_thread()?;
+    let activity = unsafe { env.new_local_ref(jni::objects::JObject::from_raw(*activity as _))? };
+    let uri = env.new_string(uri)?;
+    let array = env
+        .call_method(
+            activity,
+            "readPackageBytes",
+            "(Ljava/lang/String;)[B",
+            &[(&uri).into()],
+        )?
+        .l()?;
+    if array.is_null() {
+        return Err("共享包不可读取，请重新授权 ngal 目录".into());
+    }
+    Ok(env.convert_byte_array(&jni::objects::JByteArray::from(array))?)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn poll_pending_input() -> Option<Option<String>> {
+    let path = ANDROID_FILES_DIR.get()?.join("pending-input.txt");
+    let bytes = std::fs::read(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    if bytes.first() == Some(&b'C') {
+        Some(Some(String::from_utf8_lossy(&bytes[1..]).into_owned()))
+    } else {
+        Some(None)
+    }
+}
 
 #[cfg(target_os = "android")]
 pub(crate) fn android_request_ime(initial: &str) {
@@ -256,20 +294,46 @@ pub(crate) fn android_request_ime(initial: &str) {
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_nativeTextInputResult(
+pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_readPackageUri(
     mut env: jni::JNIEnv<'_>,
     _activity: jni::objects::JObject<'_>,
-    text: jni::objects::JString<'_>,
-) {
-    if let (Some(result), Some(request)) = (ANDROID_IME_RESULT.get(), ANDROID_IME_REQUEST.get()) {
-        if !text.is_null() {
-            if let Ok(text) = env.get_string(&text) {
-                if let Ok(mut slot) = result.lock() {
-                    *slot = Some(text.into());
-                }
+    uri: jni::objects::JString<'_>,
+) -> jni::sys::jboolean {
+    let result = (|| -> Result<(), jni::errors::Error> {
+        let uri_text: String = env.get_string(&uri)?.into();
+        let (Some(vm), Some(activity)) = (ANDROID_JAVA_VM.get(), ANDROID_ACTIVITY.get()) else {
+            return Err(jni::errors::Error::NullPtr("Android activity unavailable"));
+        };
+        let vm = unsafe { jni::JavaVM::from_raw(*vm as *mut jni::sys::JavaVM)? };
+        let mut env = vm.attach_current_thread()?;
+        let activity =
+            unsafe { env.new_local_ref(jni::objects::JObject::from_raw(*activity as _)) }?;
+        let uri = env.new_string(uri_text)?;
+        let bytes = env
+            .call_method(
+                activity,
+                "readPackageBytes",
+                "(Ljava/lang/String;)[B",
+                &[(&uri).into()],
+            )?
+            .l()?;
+        if bytes.is_null() {
+            return Err(jni::errors::Error::NullPtr("package bytes unavailable"));
+        }
+        let array = jni::objects::JByteArray::from(bytes);
+        let bytes = env.convert_byte_array(&array)?;
+        if let Some(slot) = ANDROID_PACKAGE_BYTES.get() {
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(bytes);
+                return Ok(());
             }
         }
-        request.store(false, Ordering::Release);
+        Err(jni::errors::Error::NullPtr("package buffer unavailable"))
+    })();
+    if result.is_ok() {
+        jni::sys::JNI_TRUE
+    } else {
+        jni::sys::JNI_FALSE
     }
 }
 
@@ -306,15 +370,34 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let activity_ptr = app.activity_as_ptr() as usize;
     let _ = ANDROID_JAVA_VM.set(vm_ptr);
     let _ = ANDROID_ACTIVITY.set(activity_ptr);
-    let back = ANDROID_BACK
-        .get_or_init(|| Arc::new(AtomicBool::new(false)))
-        .clone();
+    if let Some(root) = app.internal_data_path() {
+        let _ = ANDROID_FILES_DIR.set(root);
+    }
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let root = app.internal_data_path().ok_or("无法访问应用私有目录")?;
-        let file =
-            std::path::PathBuf::from(std::fs::read_to_string(root.join("selected-package.txt"))?);
-        let directory = file.parent().ok_or("无效的游戏路径")?;
-        let (_, files) = package::try_read_packed(&file)?;
+        let pending = root.join("pending-uri.txt");
+        let uri = std::fs::read_to_string(&pending)
+            .ok()
+            .map(|value| value.trim().to_string());
+        let _ = std::fs::remove_file(&pending);
+        let files = if let Some(uri) = uri {
+            let bytes = android_read_uri(&uri)?;
+            let (_, files) = package::try_read_packed_bytes(&bytes)?;
+            let hash = format!("{:x}", sha2::Sha256::digest(uri.as_bytes()));
+            let directory = root.join("games").join(hash);
+            std::fs::create_dir_all(&directory)?;
+            std::env::set_current_dir(directory)?;
+            files
+        } else {
+            let file = std::path::PathBuf::from(std::fs::read_to_string(
+                root.join("selected-package.txt"),
+            )?);
+            let directory = file.parent().ok_or("无效的游戏路径")?;
+            let (_, files) = package::try_read_packed(&file)?;
+            std::fs::create_dir_all(directory.join("save"))?;
+            std::env::set_current_dir(directory)?;
+            files
+        };
         let config: GameConfig = serde_json::from_slice(
             files
                 .get(GAME_CONFIG_PATH)
@@ -323,8 +406,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         if !files.contains_key(&config.get_index_path()) {
             return Err("包内缺少入口剧情".into());
         }
-        std::fs::create_dir_all(directory.join("save"))?;
-        std::env::set_current_dir(directory)?;
+        std::fs::create_dir_all("save")?;
         assets::set_memory(files);
         Ok(())
     })();
@@ -339,7 +421,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
             }),
         );
     } else {
-        let _ = run_gui_android(options, back, Arc::new(AtomicBool::new(false)));
+        let _ = run_gui_android(options);
     }
     // The launcher lives in a separate process; winit cannot recreate its event loop here.
     std::process::exit(0);

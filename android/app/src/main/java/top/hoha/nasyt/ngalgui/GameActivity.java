@@ -2,16 +2,26 @@ package top.hoha.nasyt.ngalgui;
 
 import android.app.NativeActivity;
 import android.app.AlertDialog;
-import android.view.inputmethod.InputMethodManager;
 import android.content.Context;
-import android.widget.EditText;
-import android.view.inputmethod.EditorInfo;
-import android.view.WindowManager;
 import android.text.InputType;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 public final class GameActivity extends NativeActivity {
     static final String EXTRA_PACKAGE = "ngal_package";
+    static final String EXTRA_URI = "ngal_uri";
+    private static final String PENDING_INPUT = "pending-input.txt";
 
+    static {
+        System.loadLibrary("ngal_gui");
+    }
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
@@ -20,7 +30,8 @@ public final class GameActivity extends NativeActivity {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             android.view.WindowInsetsController controller = getWindow().getInsetsController();
             if (controller != null) {
-                controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.setSystemBarsBehavior(
+                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 controller.hide(android.view.WindowInsets.Type.systemBars());
             }
         } else {
@@ -31,10 +42,22 @@ public final class GameActivity extends NativeActivity {
         }
     }
 
-    static { System.loadLibrary("ngal_gui"); }
-
     private native boolean nativeBackPressed();
-    public native void nativeTextInputResult(String text);
+
+    /** Reads a SAF package through ContentResolver so shared games run without copying. */
+    public byte[] readPackageBytes(String uriText) {
+        try (InputStream input = getContentResolver().openInputStream(android.net.Uri.parse(uriText));
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            if (input == null) return null;
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            return output.toByteArray();
+        } catch (Exception error) {
+            android.util.Log.e("GameActivity", "Could not read shared package", error);
+            return null;
+        }
+    }
 
     public void showNativeInput(String initialText) {
         runOnUiThread(() -> {
@@ -44,24 +67,49 @@ public final class GameActivity extends NativeActivity {
             input.setImeOptions(EditorInfo.IME_ACTION_DONE);
             input.setText(initialText == null ? "" : initialText);
             input.setSelection(input.length());
-            AlertDialog dialog = new AlertDialog.Builder(this)
+            new AlertDialog.Builder(this)
                     .setTitle("请输入内容")
                     .setView(input)
-                    .setNegativeButton("取消", (d, w) -> nativeTextInputResult(null))
-                    .setPositiveButton("确定", (d, w) -> nativeTextInputResult(input.getText().toString()))
-                    .create();
-            dialog.setOnCancelListener(d -> nativeTextInputResult(null));
-            dialog.setOnShowListener(d -> {
-                input.requestFocus();
-                input.postDelayed(() -> {
-                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-                }, 200);
-            });
-            dialog.show();
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                    | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                    .setNegativeButton("取消", (d, w) -> deliverInput(null))
+                    .setPositiveButton("确定", (d, w) -> deliverInput(input.getText().toString()))
+                    .setOnCancelListener(d -> deliverInput(null))
+                    .setOnDismissListener(d -> hideKeyboard(input))
+                    .create()
+                    .show();
+            input.requestFocus();
+            input.postDelayed(() -> {
+                InputMethodManager imm =
+                        (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            }, 200);
         });
+    }
+
+    private void hideKeyboard(EditText input) {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+    }
+
+    /**
+     * Hands the composed text to the native engine through a small file.
+     * This avoids calling back into JNI from a dialog callback, which was crashing.
+     */
+    private void deliverInput(String text) {
+        File target = new File(getFilesDir(), PENDING_INPUT);
+        File temp = new File(getFilesDir(), PENDING_INPUT + ".tmp");
+        try (FileOutputStream output = new FileOutputStream(temp)) {
+            byte marker = text == null ? (byte) 'X' : (byte) 'C';
+            output.write(marker);
+            if (text != null) output.write(text.getBytes(StandardCharsets.UTF_8));
+            output.getFD().sync();
+        } catch (Exception error) {
+            android.util.Log.e("GameActivity", "Could not deliver input", error);
+            return;
+        }
+        if (!temp.renameTo(target)) {
+            target.delete();
+            temp.renameTo(target);
+        }
     }
 
     @Override

@@ -4,9 +4,14 @@ use std::{collections::HashMap, fs, io::Read, path::Path};
 type PackedFiles = HashMap<String, Vec<u8>>;
 
 pub fn try_read_packed(file: &Path) -> Result<(u32, PackedFiles), Box<dyn std::error::Error>> {
-    let bytes = fs::read(file)?;
+    try_read_packed_bytes(&fs::read(file)?)
+}
+
+pub fn try_read_packed_bytes(
+    bytes: &[u8],
+) -> Result<(u32, PackedFiles), Box<dyn std::error::Error>> {
     let (version, zip_data) = if bytes.starts_with(b"PK") {
-        (0, bytes)
+        (0u32, bytes.to_vec())
     } else if bytes.len() >= 8 && bytes.starts_with(crypto::MAGIC) {
         let version = u32::from_le_bytes(bytes[4..8].try_into()?);
         if !matches!(version, 2 | 3) {
