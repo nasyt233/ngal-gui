@@ -8,6 +8,7 @@ mod commands;
 mod config;
 mod crypto;
 mod defaults;
+mod editor;
 mod fonts;
 mod game_logic;
 mod package;
@@ -86,6 +87,10 @@ pub fn desktop_main() -> Result<(), eframe::Error> {
             commands::show_info(file);
             return Ok(());
         }
+        Command::Edit { dir } => {
+            hide_console_in_gui_mode();
+            return run_editor(dir);
+        }
         Command::Run { target, debug } => {
             if target
                 .extension()
@@ -106,6 +111,24 @@ pub fn desktop_main() -> Result<(), eframe::Error> {
 #[cfg(not(target_os = "android"))]
 fn run_gui(options: NativeOptions) -> Result<(), eframe::Error> {
     run_gui_inner(options, None)
+}
+
+#[cfg(not(target_os = "android"))]
+fn run_editor(root: std::path::PathBuf) -> Result<(), eframe::Error> {
+    let mut options = NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("ngal-gui 编辑器")
+            .with_inner_size([1180.0, 780.0]),
+        ..Default::default()
+    };
+    options.viewport = options.viewport.with_min_inner_size([720.0, 520.0]);
+    eframe::run_native(
+        "ngal-gui 编辑器",
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(editor::EditorApp::new(root.clone(), &cc.egui_ctx)))
+        }),
+    )
 }
 
 #[cfg(target_os = "android")]
@@ -389,6 +412,26 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     if let Some(root) = &root {
         let _ = ANDROID_FILES_DIR.set(root.clone());
     }
+    let editing = root.as_ref().and_then(|root| {
+        let request = root.join("edit-request.txt");
+        let text = std::fs::read_to_string(&request).ok()?;
+        let _ = std::fs::remove_file(&request);
+        Some(std::path::PathBuf::from(text.trim()))
+    });
+    if let Some(directory) = editing {
+        let _ = eframe::run_native(
+            "ngal-gui 编辑器",
+            options,
+            Box::new(move |cc| {
+                Ok(Box::new(editor::EditorApp::new(
+                    directory.clone(),
+                    &cc.egui_ctx,
+                )))
+            }),
+        );
+        std::process::exit(0);
+    }
+
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let root = root.clone().ok_or("无法访问应用私有目录")?;
         launch_game(&root)
@@ -402,7 +445,8 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
             "ngal-gui",
             options,
             Box::new(move |cc| {
-                crate::fonts::load_system_cjk_font(&cc.egui_ctx);
+                crate::fonts::load_fonts(&cc.egui_ctx, "", "");
+                crate::fonts::refresh_styles(&cc.egui_ctx);
                 Ok(Box::new(LaunchError(message)))
             }),
         );

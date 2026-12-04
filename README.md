@@ -1,6 +1,6 @@
 # ngal-gui
 
-使用 Rust 和 egui 构建的 ngal 视觉小说引擎图形界面（当前版本：0.4.1）。
+使用 Rust 和 egui 构建的 ngal 视觉小说引擎图形界面（当前版本：0.5.0）。
 
 ## 安装
 
@@ -45,6 +45,32 @@ APK 由 GitHub Actions 构建；仓库根目录运行 `workflow_dispatch`，或�
 
 [Android 构建记录](https://github.com/nasyt233/ngal-gui/actions/workflows/android.yml)
 
+## 自定义字体
+
+把 `.ttf` / `.otf` / `.ttc` 放进 `assets/font/`，然后在 `assets/game.json` 里写：
+
+```json
+"font": "NotoSerifSC.ttf"
+```
+
+`font` 可以留空：引擎会使用 `assets/font/` 里找到的第一个字体，再退回系统字体。打包模式下字体也会一起打进 `.ngal`。游戏内 **设置 → 字体** 可以在已放入的字体之间切换，选择会保存在 `save/config.json`；如果系统完全没有中文字体，放入字体文件即可正常显示。
+
+## 内容编辑器
+
+```sh
+ngal-gui edit            # 编辑当前目录的项目
+ngal-gui edit ./my-game  # 编辑指定项目
+```
+
+Android 上在游戏库点 **＋ 创建游戏**（会自动建好目录并进入编辑器），或点外部目录游戏卡片上的 **编辑**。
+
+编辑器有两种方式：
+
+- **文本编辑**：直接写 ngal 剧本，带语法检查。
+- **拖拽模块**：把对白、背景、立绘、音乐、选项、标签、跳转、等待、原文做成积木，按住 `⠿` 拖动排序，也可以上下移动、删除。
+
+两种模式用“文本 → 模块”“模块 → 文本”手动转换，`Ctrl+S` 或右上角保存写回 `assets/dialog/`。新建剧情文件、修改游戏标题也可以在这里完成。
+
 ## 命令行
 
 ```sh
@@ -58,6 +84,7 @@ ngal-gui build 111            # 打包为 标题.ngal
 ngal-gui build 111 out.ngal   # 指定输出文件
 ngal-gui build 111 --plain    # 打包为可直接解压的 zip（不加密）
 ngal-gui info out.ngal        # 查看打包信息
+ngal-gui edit [目录]          # 打开内容编辑器（文本 / 拖拽模块）
 ngal-gui help / version
 ```
 

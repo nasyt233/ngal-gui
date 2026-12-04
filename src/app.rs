@@ -1,5 +1,5 @@
 use crate::config::{Config, GameConfig, GAME_CONFIG_PATH};
-use crate::fonts::{apply_text_styles, load_system_cjk_font};
+use crate::fonts::{apply_text_styles, load_fonts};
 use crate::parser::{StoryParser, VisualImage, PORTRAIT_SLOTS};
 use crate::save::SaveData;
 use crate::texture::load_texture;
@@ -77,6 +77,7 @@ pub struct NgalApp {
     #[cfg(target_os = "android")]
     pub(crate) android_ime_request: Option<Arc<AtomicBool>>,
 
+    pub(crate) font_notice: String,
     pub(crate) splash_index: usize,
     pub(crate) splash_timer: f32,
     pub(crate) splash_textures: HashMap<String, egui::TextureHandle>,
@@ -88,7 +89,7 @@ impl NgalApp {
 
         ensure_asset_structure(GAME_CONFIG_PATH);
         let game_config = GameConfig::load_or_default(GAME_CONFIG_PATH);
-        load_system_cjk_font(ctx);
+        let font_notice = load_fonts(ctx, &game_config.font, &config.font_choice);
         apply_text_styles(ctx);
 
         let initial_screen = if !game_config.splash_screens.is_empty() {
@@ -149,6 +150,7 @@ impl NgalApp {
             android_in_game: None,
             #[cfg(target_os = "android")]
             android_ime_request: None,
+            font_notice,
             splash_index: 0,
             splash_timer: 0.0,
             splash_textures: HashMap::new(),

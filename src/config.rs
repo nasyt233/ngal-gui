@@ -32,6 +32,8 @@ pub struct Config {
     pub click_to_advance: bool,
     pub nameplate_opacity: f32,
     pub accent_theme: u8,
+    /// 设置里选择的字体（assets/font 下的文件名）；空 = 自动。
+    pub font_choice: String,
 }
 
 impl Default for Config {
@@ -51,6 +53,7 @@ impl Default for Config {
             click_to_advance: true,
             nameplate_opacity: 0.9,
             accent_theme: 0,
+            font_choice: String::new(),
         }
     }
 }
@@ -101,6 +104,8 @@ pub struct GameConfig {
     pub index: String,
     pub menu_layout: i32,
     pub splash_screens: Vec<String>,
+    /// 游戏自带字体文件名（放在 assets/font 下）。
+    pub font: String,
 }
 
 impl Default for GameConfig {
@@ -113,6 +118,7 @@ impl Default for GameConfig {
             index: "dialogue.ng".to_string(),
             menu_layout: 1,
             splash_screens: vec!["logo.png".to_string()],
+            font: String::new(),
         }
     }
 }

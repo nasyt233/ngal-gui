@@ -22,6 +22,9 @@ pub enum Command {
     Info {
         file: PathBuf,
     },
+    Edit {
+        dir: PathBuf,
+    },
     Help,
     Version,
 }
@@ -80,6 +83,9 @@ impl Args {
                 }
                 Command::Build { dir, output, plain }
             }
+            "edit" => Command::Edit {
+                dir: rest.first().map(|s| expand_path(s)).unwrap_or_default(),
+            },
             "info" => match rest.first() {
                 Some(file) => Command::Info {
                     file: expand_path(file),
@@ -116,6 +122,7 @@ impl Args {
         println!("  ngal-gui build [目录] [输出]   打包为 .ngal");
         println!("  ngal-gui build [目录] [输出] --plain  打包为可直接解压的 zip");
         println!("  ngal-gui info <文件.ngal>      查看打包文件信息");
+        println!("  ngal-gui edit [目录]           打开内容编辑器（文本 / 拖拽模块）");
         println!("  ngal-gui help                  显示此帮助");
         println!("  ngal-gui version               显示版本");
     }

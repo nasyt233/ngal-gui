@@ -87,12 +87,33 @@ public final class PackagePickerActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         buildLibrary();
-        if (state == null && preferences().getString(FOLDER_URI, null) == null) {
-            new AlertDialog.Builder(this).setTitle("选择共享游戏目录")
-                    .setMessage("请选择共享存储中的 ngal 文件夹。如果没有，请在系统选择器中新建 ngal 文件夹；也可以跳过，直接导入游戏。")
-                    .setNegativeButton("暂不选择", null)
-                    .setPositiveButton("选择目录", (dialog, which) -> pickFolder()).show();
+        if (state != null) return;
+        if (!hasAllFilesAccess()) {
+            showStoragePermissionDialog();
+        } else if (preferences().getString(FOLDER_URI, null) == null) {
+            promptSharedFolder();
         }
+    }
+
+    /** 首次启动先引导授予“所有文件访问”，这样才能直接运行外部 ngal 目录。 */
+    private void showStoragePermissionDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("授予存储权限")
+                .setMessage("ngal-gui 需要“所有文件访问”权限，才能直接运行 "
+                        + gamesRoot().getAbsolutePath() + " 里的游戏，并把存档写回游戏目录。\n\n"
+                        + "不授予也能用：游戏会先复制到应用内部，存档也在应用内。")
+                .setNegativeButton("暂不", (dialog, which) -> promptSharedFolder())
+                .setPositiveButton("去授权", (dialog, which) -> requestAllFilesAccess())
+                .setCancelable(false)
+                .show();
+    }
+
+    private void promptSharedFolder() {
+        if (preferences().getString(FOLDER_URI, null) != null) return;
+        new AlertDialog.Builder(this).setTitle("选择共享游戏目录")
+                .setMessage("请选择共享存储中的 ngal 文件夹。如果没有，请在系统选择器中新建 ngal 文件夹；也可以跳过，直接导入游戏。")
+                .setNegativeButton("暂不选择", null)
+                .setPositiveButton("选择目录", (dialog, which) -> pickFolder()).show();
     }
 
     @Override protected void onResume() {
@@ -146,6 +167,10 @@ public final class PackagePickerActivity extends Activity {
         page.addView(actions, actionLp);
         importButton = action("＋ 打开游戏包", true, this::pickPackage);
         actions.addView(importButton, new LinearLayout.LayoutParams(0, dp(52), 1));
+        Button create = action("＋ 创建游戏", false, this::createGame);
+        LinearLayout.LayoutParams createLp = new LinearLayout.LayoutParams(0, dp(52), 1);
+        createLp.leftMargin = dp(10);
+        actions.addView(create, createLp);
         Button folder = action("选择 ngal 目录", false, this::pickFolder);
         LinearLayout.LayoutParams folderLp = new LinearLayout.LayoutParams(0, dp(52), 1);
         folderLp.leftMargin = dp(10);
@@ -292,7 +317,7 @@ public final class PackagePickerActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception e) {
-            return "0.4.1";
+            return "0.5.0";
         }
     }
 
@@ -615,6 +640,12 @@ public final class PackagePickerActivity extends Activity {
         info.addView(label(game.source, 12, Color.rgb(132, 150, 164), false));
         row.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
 
+        if (game.directory != null) {
+            Button edit = action("编辑", false, () -> launchEditor(game.directory));
+            LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(62), dp(42));
+            editLp.rightMargin = dp(8);
+            row.addView(edit, editLp);
+        }
         Button open = action("打开", true, () -> openGame(game, false));
         row.addView(open, new LinearLayout.LayoutParams(dp(76), dp(42)));
 
@@ -786,6 +817,53 @@ public final class PackagePickerActivity extends Activity {
                         + "\n可在「设置 → 错误日志」查看详情。"));
             }
         });
+    }
+
+    private void createGame() {
+        if (!hasAllFilesAccess()) {
+            showStoragePermissionDialog();
+            return;
+        }
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint("我的游戏");
+        new AlertDialog.Builder(this).setTitle("创建游戏")
+                .setMessage("会在 " + gamesRoot().getAbsolutePath() + " 下新建游戏文件夹，并进入编辑器。")
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("创建", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    if (name.contains("/") || name.contains("\\") || name.contains("..")) {
+                        showError("名字里不能包含 / \\ 或 ..");
+                        return;
+                    }
+                    File directory = new File(gamesRoot(), name);
+                    if (!directory.isDirectory() && !directory.mkdirs()) {
+                        showError("无法创建目录，请检查存储权限。");
+                        return;
+                    }
+                    launchEditor(directory);
+                }).show();
+    }
+
+    private void launchEditor(File directory) {
+        try {
+            if (!directory.isDirectory() && !directory.mkdirs()) {
+                throw new IOException("无法创建目录");
+            }
+            writeAtomically(getFilesDir().toPath().resolve("edit-request.txt"),
+                    directory.getAbsolutePath());
+            new File(getFilesDir(), "pending-uri.txt").delete();
+            new File(getFilesDir(), "selected-package.txt").delete();
+            new File(getFilesDir(), DIRECTORY_FILE).delete();
+            Intent intent = new Intent(this, GameActivity.class);
+            intent.putExtra(GameActivity.EXTRA_PACKAGE, directory.getAbsolutePath());
+            startActivity(intent);
+        } catch (Exception e) {
+            logError("启动编辑器失败（" + directory.getAbsolutePath() + "）", e);
+            showError("启动编辑器失败：" + describe(e));
+        }
     }
 
     /** 直接以外部目录为工作目录运行，存档写在该目录的 save/ 下。 */

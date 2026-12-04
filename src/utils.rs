@@ -132,6 +132,7 @@ pub fn ensure_asset_structure(game_config_path: &str) {
         "assets/videos",
         "assets/portraits",
         "assets/voices",
+        "assets/font",
         "save",
     ] {
         let _ = std::fs::create_dir_all(d);

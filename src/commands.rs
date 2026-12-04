@@ -40,7 +40,7 @@ pub fn new_project(dir: PathBuf) {
         .unwrap_or("ngal")
         .to_string();
 
-    for sub in ["dialog", "portraits", "music", "voices", "videos"] {
+    for sub in ["dialog", "portraits", "music", "voices", "videos", "font"] {
         if let Err(err) = fs::create_dir_all(base.join("assets").join(sub)) {
             fail(format!("创建 assets/{sub} 失败: {err}"));
         }
@@ -69,6 +69,7 @@ pub fn new_project(dir: PathBuf) {
         }
     );
     println!("   检查: ngal-gui status {}", display(&base));
+    println!("   编辑: ngal-gui edit {}", display(&base));
     println!("   打包: ngal-gui build {}", display(&base));
 }
 

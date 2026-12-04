@@ -58,6 +58,37 @@ pub fn read_bytes(path: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// 列出目录下的直接子文件（资源路径）。目录模式读文件系统，打包模式读内存条目。
+pub fn list(dir: &str) -> Vec<String> {
+    let prefix = format!("{dir}/");
+    let guard = source_lock().read().unwrap();
+    match guard.as_ref() {
+        Some(ResourceSource::Memory(memory)) => memory
+            .files
+            .keys()
+            .filter(|name| {
+                name.starts_with(&prefix) && !name[prefix.len()..].contains('/')
+            })
+            .cloned()
+            .collect(),
+        _ => {
+            let mut files = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    if !entry.path().is_file() {
+                        continue;
+                    }
+                    if let Some(name) = entry.file_name().to_str() {
+                        files.push(format!("{prefix}{name}"));
+                    }
+                }
+            }
+            files.sort();
+            files
+        }
+    }
+}
+
 pub fn exists(path: &str) -> bool {
     let guard = source_lock().read().unwrap();
     match guard.as_ref() {

@@ -12,7 +12,9 @@ const TEAL: Color32 = Color32::from_rgb(28, 103, 90);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     General,
+    Display,
     Audio,
+    Font,
 }
 
 impl NgalApp {
@@ -32,7 +34,12 @@ impl NgalApp {
                     ui.label(RichText::new("CONFIG").size(28.0).strong().color(accent));
                     ui.label(RichText::new("游戏设置").size(16.0).strong());
                     ui.add_space(14.0);
-                    for (item, label) in [(Tab::General, "基本设置"), (Tab::Audio, "音频设置")]
+                    for (item, label) in [
+                        (Tab::General, "基本设置"),
+                        (Tab::Display, "显示设置"),
+                        (Tab::Audio, "音频设置"),
+                        (Tab::Font, "字体"),
+                    ]
                     {
                         if ui
                             .add(egui::Button::new(label).selected(tab == item))
@@ -103,27 +110,28 @@ impl NgalApp {
                 apply_palette(ui, accent);
                 let pane_id = match tab {
                     Tab::General => "general",
+                    Tab::Display => "display",
                     Tab::Audio => "audio",
+                    Tab::Font => "font",
                 };
                 egui::ScrollArea::vertical()
                     .id_salt(pane_id)
                     .auto_shrink([false, false])
                     .show(ui, |ui| match tab {
-                        Tab::General if ui.available_width() >= 820.0 => ui.columns(3, |cols| {
+                        Tab::General if ui.available_width() >= 820.0 => ui.columns(2, |cols| {
                             text_settings(&mut cols[0], &mut self.config);
                             preview(&mut cols[1], &self.config, self.background.as_ref());
-                            display_settings(&mut cols[2], &mut self.config);
                         }),
                         Tab::General => {
                             text_settings(ui, &mut self.config);
                             preview(ui, &self.config, self.background.as_ref());
-                            display_settings(ui, &mut self.config);
                         }
+                        Tab::Display => display_settings(ui, &mut self.config),
                         Tab::Audio => {
                             section(ui, "音量设置");
                             percent_slider(ui, "背景音乐", &mut self.config.bgm_volume, 0.0);
                             percent_slider(ui, "角色语音", &mut self.config.voice_volume, 0.0);
-                            section(ui, "个性化");
+                            section(ui, "操作与外观");
                             ui.checkbox(&mut self.config.click_to_advance, "鼠标点击推进对白");
                             percent_slider(
                                 ui,
@@ -143,6 +151,14 @@ impl NgalApp {
                                 }
                             });
                         }
+                        Tab::Font => font_settings(
+                            ui,
+                            ctx,
+                            &mut self.config,
+                            &self.game_config,
+                            &mut self.font_notice,
+                            &self.config_path,
+                        ),
                     });
             });
 
@@ -292,6 +308,91 @@ fn preview(ui: &mut egui::Ui, config: &Config, background: Option<&egui::Texture
         .with_clip_rect(sample.intersect(ui.clip_rect()))
         .galley(sample.min + egui::vec2(10.0, 10.0), galley, Color32::WHITE);
     ui.allocate_space(Vec2::new(0.0, 268.0));
+}
+
+fn font_settings(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    config: &mut Config,
+    game: &crate::config::GameConfig,
+    notice: &mut String,
+    config_path: &str,
+) {
+    section(ui, "字体");
+    ui.label(RichText::new(notice.as_str()).color(INK));
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(
+            "把 .ttf / .otf / .ttc 放进 assets/font，并在 assets/game.json 的 \"font\" 填入文件名（可留空）。",
+        )
+        .size(13.0)
+        .color(INK),
+    );
+    ui.add_space(8.0);
+
+    let fonts = crate::fonts::available_fonts();
+    let current = if config.font_choice.trim().is_empty() {
+        "自动（game.json / 系统字体）".to_string()
+    } else {
+        crate::fonts::font_name(&config.font_choice).to_string()
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label("使用字体");
+        egui::ComboBox::from_id_salt("font_choice")
+            .selected_text(current)
+            .width(240.0)
+            .show_ui(ui, |ui| {
+                let mut changed = false;
+                if ui
+                    .selectable_label(config.font_choice.is_empty(), "自动（game.json / 系统字体）")
+                    .clicked()
+                {
+                    config.font_choice.clear();
+                    changed = true;
+                }
+                for path in &fonts {
+                    let name = crate::fonts::font_name(path);
+                    if ui
+                        .selectable_label(config.font_choice == *path, name)
+                        .clicked()
+                    {
+                        config.font_choice = path.clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    *notice = crate::fonts::load_fonts(ctx, &game.font, &config.font_choice);
+                    crate::fonts::refresh_styles(ctx);
+                }
+            });
+    });
+
+    ui.add_space(8.0);
+    if fonts.is_empty() {
+        ui.label(
+            RichText::new("assets/font 里还没有字体文件。放入字体后返回本页即可看到。")
+                .size(13.0)
+                .color(Color32::from_rgb(150, 96, 78)),
+        );
+    } else {
+        ui.label(RichText::new("可用字体").strong());
+        for path in &fonts {
+            ui.label(
+                RichText::new(format!("· {}", crate::fonts::font_name(path)))
+                    .size(13.0)
+                    .color(INK),
+            );
+        }
+    }
+
+    ui.add_space(10.0);
+    section(ui, "文件位置");
+    ui.label(RichText::new(format!("设置文件：{config_path}")).size(13.0));
+    ui.label(RichText::new("存档目录：save/").size(13.0));
+    if ui.button("重新读取字体列表").clicked() {
+        *notice = crate::fonts::load_fonts(ctx, &game.font, &config.font_choice);
+        crate::fonts::refresh_styles(ctx);
+    }
 }
 
 fn display_settings(ui: &mut egui::Ui, config: &mut Config) {
