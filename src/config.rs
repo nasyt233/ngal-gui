@@ -140,6 +140,20 @@ mod tests {
     }
 
     #[test]
+    fn index_candidates_cover_legacy_ngal_layout() {
+        use super::GameConfig;
+        let mut config = GameConfig::default();
+        config.index = "dialog/dialogue.ng".into();
+        let candidates = config.index_candidates();
+        assert!(candidates.contains(&"assets/dialog/dialogue.ng".to_string()));
+        assert_eq!(candidates.first().unwrap(), "assets/dialog/dialog/dialogue.ng");
+
+        config.index = "dialogue.ng".into();
+        let candidates = config.index_candidates();
+        assert_eq!(candidates.first().unwrap(), "assets/dialog/dialogue.ng");
+    }
+
+    #[test]
     fn accent_theme_has_distinct_palettes() {
         let mut config = Config::default();
         let mint = config.accent_color();
@@ -197,8 +211,41 @@ impl GameConfig {
         (!name.is_empty()).then(|| format!("assets/music/{name}"))
     }
 
+    /// 入口剧情可能的路径，按优先级排列。
+    ///
+    /// ngal-gui 自己写的是 `dialogue.ng`（相对 `assets/dialog`），
+    /// 旧版 ngal 终端引擎写的是 `dialog/dialogue.ng`（相对 `assets`），两种都要认。
+    pub fn index_candidates(&self) -> Vec<String> {
+        let raw = self.index.trim();
+        let raw = raw.strip_prefix("./").unwrap_or(raw);
+        let mut candidates: Vec<String> = Vec::new();
+        let mut push = |value: String| {
+            if !value.is_empty() && !candidates.contains(&value) {
+                candidates.push(value);
+            }
+        };
+        push(format!("assets/dialog/{raw}"));
+        push(format!("assets/{raw}"));
+        if raw.starts_with("assets/") {
+            push(raw.to_string());
+        }
+        if let Some(rest) = raw.strip_prefix("dialog/") {
+            push(format!("assets/dialog/{rest}"));
+        }
+        candidates
+    }
+
     pub fn get_index_path(&self) -> String {
-        format!("assets/dialog/{}", self.index)
+        let candidates = self.index_candidates();
+        for candidate in &candidates {
+            if crate::assets::exists(candidate) {
+                return candidate.clone();
+            }
+        }
+        candidates
+            .first()
+            .cloned()
+            .unwrap_or_else(|| format!("assets/dialog/{}", self.index))
     }
 
     pub fn get_logo_path(&self) -> String {

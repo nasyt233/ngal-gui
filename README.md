@@ -142,7 +142,7 @@ save/
 - `assets/videos/`：剧情视频。
 - `save/`：自动创建的存档目录。
 
-修改 `assets/game.json` 可设置游戏标题、主剧情入口、菜单背景、默认 BGM 和菜单布局。
+修改 `assets/game.json` 可设置游戏标题、主剧情入口、菜单背景、默认 BGM 和菜单布局。`index` 既支持 ngal-gui 的 `dialogue.ng`（相对 `assets/dialog/`），也兼容旧版 ngal 终端引擎的 `dialog/dialogue.ng`（相对 `assets/`）。
 
 ## 音频与视频
 

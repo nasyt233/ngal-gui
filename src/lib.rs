@@ -96,10 +96,9 @@ pub fn desktop_main() -> Result<(), eframe::Error> {
             return run_editor(dir);
         }
         Command::Run { target, debug } => {
-            if target
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("ngal"))
-            {
+            if target.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("ngal") || ext.eq_ignore_ascii_case("zip")
+            }) {
                 commands::prepare_packed(&target, debug);
             } else if target.join(GAME_CONFIG_PATH).is_file() {
                 commands::prepare_project(&target);
@@ -570,8 +569,15 @@ fn launch_game(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>>
             format!("{} 不是有效的游戏目录：缺少 assets/game.json（{error}）", directory.display())
         })?;
         let config: GameConfig = serde_json::from_slice(&config)?;
-        if !std::path::Path::new(&config.get_index_path()).exists() {
-            return Err(format!("缺少入口剧情：{}", config.get_index_path()).into());
+        let index = config.get_index_path();
+        if !std::path::Path::new(&index).exists() {
+            return Err(format!(
+                "缺少入口剧情：{}\n（game.json 里的 index 是 {}，已尝试：{}）",
+                index,
+                config.index,
+                config.index_candidates().join("、")
+            )
+            .into());
         }
         std::fs::create_dir_all("save").map_err(|error| {
             format!("无法在游戏目录写入 save（请确认存储权限）：{error}")
@@ -610,11 +616,12 @@ fn launch_game(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>>
             .get(GAME_CONFIG_PATH)
             .ok_or("包内缺少 assets/game.json")?,
     )?;
-    if !files.contains_key(&config.get_index_path()) {
-        return Err("包内缺少入口剧情".into());
+    crate::assets::set_memory(files);
+    let index = config.get_index_path();
+    if !crate::assets::exists(&index) {
+        return Err(format!("包内缺少入口剧情：{index}").into());
     }
     std::fs::create_dir_all("save")?;
-    crate::assets::set_memory(files);
     Ok(())
 }
 
