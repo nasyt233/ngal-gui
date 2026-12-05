@@ -16,12 +16,10 @@ import java.io.FileNotFoundException;
  * 避免 Android 7 之后 FileUriExposedException。
  */
 public final class NgalShareProvider extends ContentProvider {
-    static final String AUTHORITY = "top.nasyt.ngal.share";
-
-    static Uri uriFor(File file) {
+    static Uri uriFor(android.content.Context context, File file) {
         return new Uri.Builder()
                 .scheme("content")
-                .authority(AUTHORITY)
+                .authority(context.getPackageName() + ".share")
                 .appendPath(file.getName())
                 .build();
     }

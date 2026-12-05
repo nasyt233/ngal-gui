@@ -1,4 +1,4 @@
-name: Android ARM64 APK
+name: Android ARM64 APK（普通版）
 
 on:
   workflow_dispatch:
@@ -58,17 +58,17 @@ jobs:
           echo "已使用 Secrets 里的签名钥匙"
 
       - name: Assemble signed APK
-        run: gradle -p android assembleRelease
+        run: gradle -p android assembleStandaloneRelease
 
       - name: 校验签名证书
         run: |
-          apk=android/app/build/outputs/apk/release/app-release.apk
+          apk=android/app/build/outputs/apk/standalone/release/app-standalone-release.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
             | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
 
       - name: Verify ARM64 library and NativeActivity entry
         run: |
-          apk=android/app/build/outputs/apk/release/app-release.apk
+          apk=android/app/build/outputs/apk/standalone/release/app-standalone-release.apk
           lib="$RUNNER_TEMP/libngal_gui.so"
           unzip -p "$apk" lib/arm64-v8a/libngal_gui.so > "$lib"
           readelf -h "$lib" | grep 'Machine:.*AArch64'
@@ -77,5 +77,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ngal-gui-android-arm64
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: android/app/build/outputs/apk/standalone/release/app-standalone-release.apk
           if-no-files-found: error

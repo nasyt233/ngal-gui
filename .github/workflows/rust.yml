@@ -181,20 +181,25 @@ jobs:
 
       - name: 校验签名证书
         run: |
-          apk=android/app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
-            | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
+          for apk in android/app/build/outputs/apk/*/release/app-*-release.apk; do
+            echo "== $apk"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
+              | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
+          done
 
       - name: 重命名 APK
         run: |
           version=$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk "dist/ngal-gui-$version-android-arm64.apk"
+          cp android/app/build/outputs/apk/standalone/release/app-standalone-release.apk \
+            "dist/ngal-gui-$version-android-arm64.apk"
+          cp android/app/build/outputs/apk/tyranor/release/app-tyranor-release.apk \
+            "dist/ngal-gui-$version-tyranor-module.apk"
 
       - name: 上传文件
         uses: actions/upload-artifact@v4
         with:
-          name: ngal-gui-android-arm64
+          name: ngal-gui-android
           path: dist/*
           if-no-files-found: error
 

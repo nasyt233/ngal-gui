@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "label": "ngal-gui",
+  "scan": {
+    "match": "all",
+    "markers": ["assets/game.json"]
+  },
+  "saves": {
+    "version": 1,
+    "directory": "save"
+  }
+}

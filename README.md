@@ -39,6 +39,16 @@ irm https://raw.githubusercontent.com/nasyt233/ngal-gui/main/install.ps1 | iex
 
 游戏卡片右边的「⋯」里有 **游戏设置**（打开编辑器并直接进入设置）和 **分享游戏包**（目录类游戏会先打成 zip 再分享）。
 
+### Tyranor-Next 模块版
+
+除了普通版，还会额外构建一个 **Tyranor-Next 运行时模块** 安装包（包名 `com.tyranor.runtime.ngal`），供 [Tyranor-Next](https://github.com/SIRENA-Core/Tyranor-Next) 识别和启动 ngal 游戏：
+
+- 和普通版是两个独立应用，可以同时安装，互不影响。
+- 在 Tyranor-Next 的「引擎模块管理」里启用后，扫描会把含 `assets/game.json` 的目录识别成 ngal 游戏。
+- 启动时 Tyranor-Next 把游戏目录交给模块，游戏直接在该目录运行，存档写在同目录 `save/` 下。
+- 模块版需要自己授予一次「所有文件访问」权限。
+- 构建产物：`ngal-gui-<版本>-tyranor-module.apk`，由单独的 **Tyranor-Next 运行时模块 APK** 工作流构建。
+
 在系统的文件管理器里点 `.ngal` 或 `.zip`，可以选择用 ngal-gui 打开，确认后会导入到游戏目录。
 
 游戏库右上角 `⚙` 设置包括：启动时自动扫描、授予存储权限、重新扫描、更改游戏目录路径、查看错误日志、清除应用内游戏副本、关于。打开失败时错误页会显示具体原因（而不是笼统的 “Java exception”），并可一键复制；同样的信息保存在 `设置 → 查看错误日志`。

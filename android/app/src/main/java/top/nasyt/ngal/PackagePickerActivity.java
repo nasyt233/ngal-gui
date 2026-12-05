@@ -978,7 +978,7 @@ public final class PackagePickerActivity extends Activity {
             if (!source.getCanonicalPath().equals(target.getCanonicalPath())) {
                 Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-            Uri uri = NgalShareProvider.uriFor(target);
+            Uri uri = NgalShareProvider.uriFor(this, target);
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("application/octet-stream");
             intent.putExtra(Intent.EXTRA_STREAM, uri);

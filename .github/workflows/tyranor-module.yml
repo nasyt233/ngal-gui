@@ -1,0 +1,102 @@
+name: Tyranor-Next 运行时模块 APK
+
+# 只构建 com.tyranor.runtime.ngal 这个模块版安装包，和普通版分开。
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/tyranor-module.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: '28.2.13676358'
+      KEYSTORE_BASE64: ${{ secrets.NGAL_KEYSTORE_BASE64 }}
+      NGAL_KEYSTORE_PASSWORD: ${{ secrets.NGAL_KEYSTORE_PASSWORD }}
+      NGAL_KEY_ALIAS: ${{ secrets.NGAL_KEY_ALIAS }}
+      NGAL_KEY_PASSWORD: ${{ secrets.NGAL_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK and NDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' "ndk;$NDK_VERSION"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
+      - name: Build Rust ARM64 library
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+          export ANDROID_NDK="$ANDROID_NDK_HOME"
+          cargo ndk -t arm64-v8a --platform 26 -o android/app/build/generated/rustJniLibs build --release --locked --lib
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: 准备统一签名钥匙
+        if: env.KEYSTORE_BASE64 != ''
+        run: echo "$KEYSTORE_BASE64" | base64 -d > android/keystore.p12
+
+      - name: Assemble Tyranor-Next module APK
+        run: gradle -p android assembleTyranorRelease
+
+      - name: 校验包名、入口和签名
+        run: |
+          apk=android/app/build/outputs/apk/tyranor/release/app-tyranor-release.apk
+          aapt2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          package=$("$aapt2" dump packagename "$apk" | tr -d '\r')
+          echo "package=$package"
+          if [ "$package" != "com.tyranor.runtime.ngal" ]; then
+            echo "❌ 包名不是 com.tyranor.runtime.ngal"
+            exit 1
+          fi
+          "$aapt2" dump xmltree "$apk" --file AndroidManifest.xml \
+            | grep -q 'com.tyranor.runtime.action.LAUNCH' || {
+              echo "❌ 缺少 Tyranor-Next 启动 action"; exit 1; }
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" \
+            | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
+
+      - name: 校验 ARM64 原生库
+        run: |
+          apk=android/app/build/outputs/apk/tyranor/release/app-tyranor-release.apk
+          lib="$RUNNER_TEMP/libngal_gui.so"
+          unzip -p "$apk" lib/arm64-v8a/libngal_gui.so > "$lib"
+          readelf -h "$lib" | grep 'Machine:.*AArch64'
+          readelf --dyn-syms --wide "$lib" | grep -E ' GLOBAL +DEFAULT +[0-9]+ +ANativeActivity_onCreate$'
+
+      - name: 重命名并上传
+        run: |
+          version=$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' Cargo.toml)
+          mkdir -p dist
+          cp android/app/build/outputs/apk/tyranor/release/app-tyranor-release.apk \
+            "dist/ngal-gui-$version-tyranor-module.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ngal-gui-tyranor-module
+          path: dist/*
+          if-no-files-found: error
