@@ -31,7 +31,7 @@
 
         <provider
             android:name=".NgalShareProvider"
-            android:authorities="top.hoha.nasyt.ngalgui.share"
+            android:authorities="top.nasyt.ngal.share"
             android:exported="false"
             android:grantUriPermissions="true" />
         <activity

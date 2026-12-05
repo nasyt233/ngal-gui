@@ -381,7 +381,7 @@ pub(crate) fn android_request_ime_full(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_readPackageUri(
+pub extern "system" fn Java_top_nasyt_ngal_GameActivity_readPackageUri(
     mut env: jni::JNIEnv<'_>,
     _activity: jni::objects::JObject<'_>,
     uri: jni::objects::JString<'_>,
@@ -426,7 +426,7 @@ pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_readPackageUri(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_nativeBackPressed(
+pub extern "system" fn Java_top_nasyt_ngal_GameActivity_nativeBackPressed(
     _env: *mut jni::sys::JNIEnv,
     _activity: jni::sys::jobject,
 ) -> jni::sys::jboolean {

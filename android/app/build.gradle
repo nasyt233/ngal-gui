@@ -3,15 +3,15 @@ plugins {
 }
 
 android {
-    namespace = 'top.hoha.nasyt.ngalgui'
+    namespace = 'top.nasyt.ngal'
     compileSdk = 35
 
     defaultConfig {
-        applicationId = 'top.hoha.nasyt.ngalgui'
+        applicationId = 'top.nasyt.ngal'
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = '0.6.5'
+        versionCode = 12
+        versionName = '0.5.0'
 
         ndk {
             abiFilters 'arm64-v8a'

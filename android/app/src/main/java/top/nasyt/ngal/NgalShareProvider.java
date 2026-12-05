@@ -1,4 +1,4 @@
-package top.hoha.nasyt.ngalgui;
+package top.nasyt.ngal;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -16,7 +16,7 @@ import java.io.FileNotFoundException;
  * 避免 Android 7 之后 FileUriExposedException。
  */
 public final class NgalShareProvider extends ContentProvider {
-    static final String AUTHORITY = "top.hoha.nasyt.ngalgui.share";
+    static final String AUTHORITY = "top.nasyt.ngal.share";
 
     static Uri uriFor(File file) {
         return new Uri.Builder()

@@ -1,4 +1,4 @@
-package top.hoha.nasyt.ngalgui;
+package top.nasyt.ngal;
 
 import android.app.NativeActivity;
 import android.app.AlertDialog;

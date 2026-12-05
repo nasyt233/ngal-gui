@@ -1,4 +1,4 @@
-package top.hoha.nasyt.ngalgui;
+package top.nasyt.ngal;
 
 import android.Manifest;
 import android.app.Activity;
