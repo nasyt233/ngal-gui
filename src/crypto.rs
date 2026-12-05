@@ -7,12 +7,10 @@ use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 
 pub const MAGIC: &[u8; 4] = b"NGAL";
-#[cfg(not(target_os = "android"))]
 pub const FORMAT_VERSION: u32 = 3;
 const KEY_BYTES: [u8; 32] = *b"ngal_2026_secret_key_change_me!!";
 const NONCE_LEN: usize = 12;
 
-#[cfg(any(test, not(target_os = "android")))]
 pub fn encrypt(plain: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&KEY_BYTES));
     use chacha20poly1305::aead::{AeadCore, OsRng};

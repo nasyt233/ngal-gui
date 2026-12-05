@@ -20,8 +20,8 @@ const FAINT: Color32 = Color32::from_rgb(96, 112, 126);
 const ACCENT: Color32 = Color32::from_rgb(112, 224, 178);
 const DANGER: Color32 = Color32::from_rgb(226, 128, 110);
 const WARN: Color32 = Color32::from_rgb(240, 196, 110);
-const TEXT_SIZE: f32 = 13.0;
-const CODE_SIZE: f32 = 13.0;
+const TEXT_SIZE: f32 = 12.5;
+const CODE_SIZE: f32 = 12.5;
 
 /// 屏幕窄于这个宽度就用单栏 + 浮窗属性面板。
 const COMPACT_WIDTH: f32 = 900.0;
@@ -39,6 +39,7 @@ enum Kind {
     Music,
     Background,
     Portrait,
+    Avatar,
     Choice,
     Label,
     Jump,
@@ -49,11 +50,12 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Kind; 12] = [
+    const ALL: [Kind; 13] = [
         Kind::Dialogue,
         Kind::Input,
         Kind::Background,
         Kind::Portrait,
+        Kind::Avatar,
         Kind::Music,
         Kind::Choice,
         Kind::Label,
@@ -71,6 +73,7 @@ impl Kind {
             Kind::Music => "音乐",
             Kind::Background => "背景",
             Kind::Portrait => "立绘",
+            Kind::Avatar => "头像",
             Kind::Choice => "分支",
             Kind::Label => "场景标记",
             Kind::Jump => "加载",
@@ -88,6 +91,7 @@ impl Kind {
             Kind::Music => "🎵",
             Kind::Background => "🖼",
             Kind::Portrait => "👤",
+            Kind::Avatar => "🙂",
             Kind::Choice => "❓",
             Kind::Label => "🏷",
             Kind::Jump => "↪",
@@ -159,6 +163,14 @@ impl Block {
                     format!("img:{}:{}", self.a.trim(), self.b.trim())
                 }
             }
+            Kind::Avatar => {
+                let scale = self.b.trim().trim_end_matches('%');
+                if scale.is_empty() {
+                    format!("head:{}", self.a.trim())
+                } else {
+                    format!("head:{}:{}%", self.a.trim(), scale)
+                }
+            }
             Kind::Choice => format!("choose:{}", self.c.trim()),
             Kind::Label => format!("[{}]", self.a.trim()),
             Kind::Jump => format!("load:{}", self.a.trim()),
@@ -208,6 +220,17 @@ impl Block {
             let mut parts = rest.splitn(2, ':');
             block.a = parts.next().unwrap_or("").to_string();
             block.b = parts.next().unwrap_or("").to_string();
+            return block;
+        }
+        if let Some(rest) = text.strip_prefix("head:") {
+            block.kind = Kind::Avatar;
+            let mut parts = rest.splitn(2, ':');
+            block.a = parts.next().unwrap_or("").to_string();
+            block.b = parts
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('%')
+                .to_string();
             return block;
         }
         if let Some(rest) = text.strip_prefix("img:") {
@@ -285,6 +308,15 @@ impl Block {
                     )
                 }
             }
+            Kind::Avatar => {
+                if self.a.trim().is_empty() {
+                    "关闭头像".into()
+                } else if self.b.trim().is_empty() {
+                    format!("头像：{}", self.a)
+                } else {
+                    format!("头像：{} · {}%", self.a, self.b)
+                }
+            }
             Kind::Choice => format!("分支：{}", self.c.replace('|', "\n")),
             Kind::Label => format!("场景：[{}]", self.a),
             Kind::Jump => format!("加载到 [{}]", self.a),
@@ -343,13 +375,19 @@ pub struct EditorApp {
     show_help: bool,
     show_stats: bool,
     stats: Option<Stats>,
-    scene_rect: Option<egui::Rect>,
+    camera_pan: egui::Pos2,
+    camera_zoom: f32,
     content_rect: egui::Rect,
     follow_bottom: bool,
-    canvas_zoom: f32,
     preview: Option<Preview>,
     blocks_dirty: bool,
     text_dirty: bool,
+    thumb: Option<(String, egui::TextureHandle)>,
+    audio: crate::audio::AudioManager,
+    show_pack: bool,
+    pack_encrypt: bool,
+    pack_name: String,
+    pack_job: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     undo: Vec<(String, Vec<Block>)>,
     last_text: String,
     last_blocks: Vec<Block>,
@@ -360,8 +398,13 @@ pub struct EditorApp {
 
 impl EditorApp {
     pub fn new(root: PathBuf, ctx: &egui::Context) -> Self {
+        Self::new_with_settings(root, ctx, false)
+    }
+
+    /// `open_settings=true` 时直接打开游戏设置（主界面的「游戏设置」入口）。
+    pub fn new_with_settings(root: PathBuf, ctx: &egui::Context, open_settings: bool) -> Self {
         #[cfg(target_os = "android")]
-        ctx.set_zoom_factor(0.82);
+        ctx.set_zoom_factor(0.78);
         let root = if root.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
@@ -409,17 +452,23 @@ impl EditorApp {
             dirty: false,
             status: "就绪：左栏插入模块，点卡片改属性".into(),
             new_file_name: String::new(),
-            show_settings: false,
+            show_settings: open_settings,
             show_help: false,
             show_stats: false,
             stats: None,
-            scene_rect: None,
+            camera_pan: egui::Pos2::ZERO,
+            camera_zoom: 1.0,
             content_rect: egui::Rect::NOTHING,
             follow_bottom: false,
-            canvas_zoom: 1.0,
             preview: None,
             blocks_dirty: false,
             text_dirty: false,
+            thumb: None,
+            audio: crate::audio::AudioManager::default(),
+            show_pack: false,
+            pack_encrypt: true,
+            pack_name: String::new(),
+            pack_job: None,
             undo: Vec::new(),
             last_snapshot: 0.0,
             cursor_line: 1,
@@ -484,7 +533,8 @@ impl EditorApp {
         self.blocks_dirty = false;
         self.text_dirty = false;
         self.dirty = false;
-        self.scene_rect = None;
+        self.camera_pan = egui::Pos2::ZERO;
+        self.camera_zoom = 1.0;
         self.status = format!("打开 {}", display_name(&self.files[index]));
     }
 
@@ -689,6 +739,34 @@ impl eframe::App for EditorApp {
 
         ime::poll(ctx);
 
+        #[cfg(target_os = "android")]
+        if crate::android_exit_requested() {
+            if self.dirty {
+                self.save();
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+
+        let packed = self
+            .pack_job
+            .as_ref()
+            .map(|job| job.try_recv())
+            .unwrap_or(Err(std::sync::mpsc::TryRecvError::Disconnected));
+        match packed {
+            Ok(Ok(message)) => {
+                self.status = format!("打包完成：{message}");
+                self.pack_job = None;
+            }
+            Ok(Err(error)) => {
+                self.status = format!("打包失败：{error}");
+                self.pack_job = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+        }
+
         if ctx.input(|input| input.modifiers.command && input.key_pressed(egui::Key::S)) {
             self.save();
         }
@@ -724,7 +802,7 @@ impl EditorApp {
             .frame(egui::Frame::NONE.fill(CARD).inner_margin(egui::Margin::symmetric(8, 6)))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("ngal").size(17.0).strong().color(ACCENT));
+                    ui.label(RichText::new("ngal").size(15.0).strong().color(ACCENT));
                     ui.label(RichText::new("编辑器").size(11.0).color(MUTED));
                     ui.label(RichText::new("·").size(11.0).color(FAINT));
                     let name = self
@@ -764,8 +842,14 @@ impl EditorApp {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        #[cfg(not(target_os = "android"))]
-                        if ui.button("关闭").clicked() {
+                        if ui
+                            .add(egui::Button::new(RichText::new("退出").color(DANGER)))
+                            .on_hover_text("保存后退出编辑器")
+                            .clicked()
+                        {
+                            if self.dirty {
+                                self.save();
+                            }
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         if ui.button("帮助").clicked() {
@@ -818,9 +902,15 @@ impl EditorApp {
         let panel = egui::SidePanel::left("editor_left")
             .frame(egui::Frame::NONE.fill(CARD).inner_margin(8));
         let panel = if compact {
-            panel.resizable(false).exact_width(170.0)
+            panel
+                .resizable(true)
+                .default_width(168.0)
+                .width_range(132.0..=280.0)
         } else {
-            panel.resizable(true).default_width(212.0).width_range(170.0..=300.0)
+            panel
+                .resizable(true)
+                .default_width(212.0)
+                .width_range(160.0..=320.0)
         };
         panel.show(ctx, |ui| {
             let height = ui.available_height();
@@ -898,7 +988,7 @@ impl EditorApp {
             ui.horizontal(|ui| {
                 for kind in pair {
                     let label =
-                        RichText::new(format!("{} {}", kind.icon(), kind.label())).size(11.5);
+                        RichText::new(format!("{} {}", kind.icon(), kind.label())).size(11.0);
                     let response = ui
                         .dnd_drag_source(
                             egui::Id::new(("palette", kind.label())),
@@ -954,6 +1044,17 @@ impl EditorApp {
                 self.save();
             }
         });
+        if ui
+            .add_sized([ui.available_width(), 26.0], egui::Button::new("📦 打包游戏"))
+            .clicked()
+        {
+            self.pack_encrypt = true;
+            self.pack_name = crate::pack::default_output(&self.root, &self.game.title, true)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "game.ngal".into());
+            self.show_pack = true;
+        }
     }
 
     fn assets(&mut self, ui: &mut egui::Ui) {
@@ -1098,7 +1199,7 @@ impl EditorApp {
                 reset = true;
             }
             ui.label(
-                RichText::new(format!("{:.0}%", self.canvas_zoom * 100.0))
+                RichText::new(format!("{:.0}%", self.camera_zoom * 100.0))
                     .size(11.0)
                     .color(MUTED),
             );
@@ -1119,29 +1220,27 @@ impl EditorApp {
         ui.separator();
 
         let area = ui.available_rect_before_wrap();
-        let view = egui::vec2(area.width().max(240.0), area.height().max(180.0));
+        // 窗口还没真正布局好时不要初始化相机，否则会记住一个错误尺寸，
+        // 之后画布看起来是空的，必须点 1:1 才恢复。
+        if area.width() < 64.0 || area.height() < 64.0 {
+            return;
+        }
+        let view = area.size();
         let content_width = view.x.max(320.0);
 
-        let mut scene_rect = self
-            .scene_rect
-            .unwrap_or_else(|| egui::Rect::from_min_size(egui::Pos2::ZERO, view));
         if reset {
-            scene_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, view);
+            self.camera_pan = egui::Pos2::ZERO;
+            self.camera_zoom = 1.0;
         }
         if zoom_factor != 1.0 {
-            scene_rect = egui::Rect::from_center_size(
-                scene_rect.center(),
-                scene_rect.size() / zoom_factor,
-            );
+            // 以视口中心为锚点缩放，保持当前的平移位置。
+            let center = self.camera_pan + view / self.camera_zoom * 0.5;
+            self.camera_zoom = (self.camera_zoom * zoom_factor).clamp(0.25, 3.0);
+            self.camera_pan = center - view / self.camera_zoom * 0.5;
         }
-        // 限制缩放范围：最多放大到 4 倍，最小到 1/3，避免缩没或糊成一片。
-        let width = scene_rect.width().max(1.0);
-        let clamped = width.clamp(view.x / 3.0, view.x * 4.0);
-        if (clamped - width).abs() > 0.5 {
-            let ratio = clamped / width;
-            scene_rect =
-                egui::Rect::from_center_size(scene_rect.center(), scene_rect.size() * ratio);
-        }
+        self.camera_zoom = self.camera_zoom.clamp(0.25, 3.0);
+        let mut scene_rect =
+            egui::Rect::from_min_size(self.camera_pan, view / self.camera_zoom);
 
         let mut pending: Option<(usize, DropPayload)> = None;
         let mut open_index: Option<usize> = None;
@@ -1182,27 +1281,25 @@ impl EditorApp {
             // 块与块之间的放置条固定加长，拖放时更好命中。
             let gap_height = 26.0;
             let mut gap = |ui: &mut egui::Ui, index: usize| {
-                let (_, dropped) = ui.dnd_drop_zone::<DropPayload, _>(
-                    egui::Frame::NONE,
-                    |ui| {
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(content_width, gap_height),
-                            egui::Sense::hover(),
-                        );
-                        if dragging && ui.rect_contains_pointer(rect) {
-                            ui.painter().rect_filled(
-                                egui::Rect::from_center_size(
-                                    rect.center(),
-                                    egui::vec2(content_width, 6.0),
-                                ),
-                                3.0,
-                                ACCENT,
-                            );
-                        }
-                    },
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(content_width, gap_height),
+                    egui::Sense::hover(),
                 );
-                if let Some(payload) = dropped {
-                    pending = Some((index, (*payload).clone()));
+                let hovering = response.contains_pointer();
+                if dragging && hovering {
+                    ui.painter().rect_filled(
+                        egui::Rect::from_center_size(
+                            rect.center(),
+                            egui::vec2(content_width, 6.0),
+                        ),
+                        3.0,
+                        ACCENT,
+                    );
+                }
+                if hovering && ui.input(|input| input.pointer.any_released()) {
+                    if let Some(payload) = egui::DragAndDrop::take_payload::<DropPayload>(ui.ctx()) {
+                        pending = Some((index, (*payload).clone()));
+                    }
                 }
             };
 
@@ -1296,10 +1393,10 @@ impl EditorApp {
                 scene_rect = scene_rect.translate(egui::vec2(0.0, delta));
             }
         }
-        self.scene_rect = Some(scene_rect);
-        let scale = (area.width() / scene_rect.width().max(1.0))
-            .min(area.height() / scene_rect.height().max(1.0));
-        self.canvas_zoom = scale.clamp(0.1, 4.0);
+        self.camera_pan = scene_rect.min;
+        let scale = (view.x / scene_rect.width().max(1.0))
+            .min(view.y / scene_rect.height().max(1.0));
+        self.camera_zoom = scale.clamp(0.2, 4.0);
 
         if let Some(index) = remove_index {
             if index < self.blocks.len() {
@@ -1404,6 +1501,47 @@ impl EditorApp {
             &characters,
             &mut preview_asset,
         );
+        match block.kind {
+            Kind::Background | Kind::Portrait | Kind::Avatar => {
+                let name = block.a.trim().to_string();
+                if !name.is_empty() {
+                    ui.add_space(4.0);
+                    self.thumbnail(ui, ctx, &name);
+                }
+            }
+            Kind::Music => {
+                if !block.a.trim().is_empty() {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("▶ 试听").clicked() {
+                            let path = format!("assets/music/{}", block.a.trim());
+                            self.audio.play_bgm(Some(&path), 0.8);
+                            self.status = format!("试听 {}", block.a.trim());
+                        }
+                        if ui.button("■ 停止").clicked() {
+                            self.audio.play_bgm(None, 0.0);
+                            self.status = "已停止试听".into();
+                        }
+                    });
+                }
+            }
+            Kind::Dialogue => {
+                if !block.c.trim().is_empty() {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("▶ 试听配音").clicked() {
+                            let path = format!("assets/voices/{}", block.c.trim());
+                            self.audio.play_voice(&path, 1.0);
+                            self.status = format!("试听 {}", block.c.trim());
+                        }
+                        if ui.button("■ 停止").clicked() {
+                            self.audio.stop_voice();
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
         ui.add_space(6.0);
         ui.label(
             RichText::new("改动即时生效，保存后才写入文件")
@@ -1429,10 +1567,44 @@ impl EditorApp {
         }
     }
 
+    /// 属性面板里的图片小预览（按文件名缓存纹理）。
+    fn thumbnail(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, name: &str) {
+        let key = format!("portraits/{name}");
+        let stale = self.thumb.as_ref().map(|(k, _)| k != &key).unwrap_or(true);
+        if stale {
+            self.thumb = None;
+            if let Ok(bytes) = std::fs::read(self.root.join("assets/portraits").join(name)) {
+                if let Ok(decoded) = image::load_from_memory(&bytes) {
+                    let rgba = decoded.to_rgba8();
+                    let texture = ctx.load_texture(
+                        key.clone(),
+                        egui::ColorImage::from_rgba_unmultiplied(
+                            [rgba.width() as usize, rgba.height() as usize],
+                            rgba.as_raw(),
+                        ),
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.thumb = Some((key, texture));
+                }
+            }
+        }
+        if let Some((_, texture)) = &self.thumb {
+            let width = ui.available_width().min(260.0);
+            ui.add(
+                egui::Image::new(texture)
+                    .max_width(width)
+                    .max_height(170.0),
+            );
+        } else {
+            ui.label(RichText::new("无法预览这张图片").size(10.0).color(FAINT));
+        }
+    }
+
     fn windows(&mut self, ctx: &egui::Context, compact: bool) {
         if compact && self.selected_block.is_some() {
             egui::Window::new("模块属性")
                 .collapsible(false)
+                .resizable(true)
                 .default_width(330.0)
                 .anchor(egui::Align2::RIGHT_TOP, [-6.0, 52.0])
                 .show(ctx, |ui| {
@@ -1441,6 +1613,93 @@ impl EditorApp {
                         .max_height(300.0)
                         .show(ui, |ui| self.inspector(ui, ctx));
                 });
+        }
+
+        if self.show_pack {
+            let mut open = true;
+            let mut start = false;
+            let busy = self.pack_job.is_some();
+            egui::Window::new("打包游戏")
+                .open(&mut open)
+                .collapsible(false)
+                .default_width(380.0)
+                .show(ctx, |ui| {
+                    ui.label(
+                        RichText::new("打包会把 assets/ 压成一个文件，可直接分享给别人。")
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    ui.add_space(4.0);
+                    if ui
+                        .selectable_label(self.pack_encrypt, "加密包（.ngal，推荐）")
+                        .clicked()
+                    {
+                        self.pack_encrypt = true;
+                        self.pack_name =
+                            crate::pack::default_output(&self.root, &self.game.title, true)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "game.ngal".into());
+                    }
+                    if ui
+                        .selectable_label(!self.pack_encrypt, "普通 zip（.zip，解压也能看）")
+                        .clicked()
+                    {
+                        self.pack_encrypt = false;
+                        self.pack_name =
+                            crate::pack::default_output(&self.root, &self.game.title, false)
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "game.zip".into());
+                    }
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("文件名").size(11.0).color(MUTED));
+                    ime::line(ui, "pack-name", &mut self.pack_name, "game.ngal");
+                    let mut output = self.root.clone();
+                    output.push(self.pack_name.trim());
+                    ui.label(
+                        RichText::new(format!("输出：{}", output.display()))
+                            .size(10.0)
+                            .color(FAINT),
+                    );
+                    ui.add_space(4.0);
+                    if busy {
+                        ui.label(RichText::new("正在打包…").color(WARN));
+                    } else if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("开始打包").color(Color32::from_rgb(12, 34, 28)),
+                            )
+                            .fill(ACCENT),
+                        )
+                        .clicked()
+                    {
+                        start = true;
+                    }
+                });
+            if start && self.pack_job.is_none() {
+                let mut name = self.pack_name.trim().to_string();
+                if name.is_empty() {
+                    name = if self.pack_encrypt { "game.ngal" } else { "game.zip" }.into();
+                }
+                if !name.ends_with(".ngal") && !name.ends_with(".zip") {
+                    name.push_str(if self.pack_encrypt { ".ngal" } else { ".zip" });
+                }
+                self.pack_name = name.clone();
+                let base = self.root.clone();
+                let output = self.root.join(&name);
+                let encrypted = self.pack_encrypt;
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let result = crate::pack::pack(&base, &output, encrypted).map(|size| {
+                        format!("{}（{:.1} MB）", output.display(), size as f64 / 1048576.0)
+                    });
+                    let _ = tx.send(result);
+                });
+                self.pack_job = Some(rx);
+                self.status = "正在打包…".into();
+            }
+            self.show_pack = open;
         }
 
         if self.show_settings {
@@ -1669,7 +1928,7 @@ fn card_body(ui: &mut egui::Ui, index: usize, block: &Block, color: Color32) -> 
         });
     });
     ui.label(RichText::new(block.summary()).size(TEXT_SIZE).color(INK));
-    ui.label(RichText::new(block.to_line()).size(10.0).color(FAINT));
+    ui.label(RichText::new(block.to_line()).size(9.5).color(FAINT));
     action
 }
 
@@ -1737,6 +1996,13 @@ fn block_props(
             if !block.a.trim().is_empty() && ui.button("预览").clicked() {
                 *preview = Some(("portraits".into(), block.a.trim().to_string()));
             }
+        }
+        Kind::Avatar => {
+            ui.label(RichText::new("头像图片（assets/portraits）").size(11.0).color(MUTED));
+            asset_combo(ui, "head", root, "portraits", &mut block.a);
+            ui.label(RichText::new("缩放（%，留空为原比例）").size(11.0).color(MUTED));
+            ime::line(ui, id("head-scale"), &mut block.b, "例如 60");
+            ui.label(RichText::new("留空图片 = 关闭头像").size(10.0).color(FAINT));
         }
         Kind::Music => {
             ui.label(RichText::new("音乐文件").size(11.0).color(MUTED));
@@ -1973,6 +2239,7 @@ fn kind_color(kind: Kind) -> Color32 {
         Kind::Music => Color32::from_rgb(240, 190, 110),
         Kind::Background => Color32::from_rgb(110, 170, 240),
         Kind::Portrait => Color32::from_rgb(200, 150, 240),
+        Kind::Avatar => Color32::from_rgb(160, 210, 200),
         Kind::Choice => Color32::from_rgb(240, 140, 160),
         Kind::Label => Color32::from_rgb(240, 220, 120),
         Kind::Jump => Color32::from_rgb(120, 210, 210),
@@ -2054,6 +2321,7 @@ fn highlight_code(code: &str) -> Vec<(String, Color32)> {
         ("music:", Color32::from_rgb(110, 170, 240)),
         ("bg:", Color32::from_rgb(110, 170, 240)),
         ("img:", Color32::from_rgb(200, 150, 240)),
+        ("head:", Color32::from_rgb(160, 210, 200)),
         ("video:", Color32::from_rgb(170, 160, 240)),
         ("choose:", Color32::from_rgb(240, 140, 160)),
         ("load:", DANGER),

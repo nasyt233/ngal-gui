@@ -16,7 +16,24 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 系统里打开 .ngal / .zip 时可以选择用 ngal-gui 导入。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="application/zip" />
+                <data android:scheme="content" android:mimeType="application/x-ngal" />
+                <data android:scheme="content" android:mimeType="application/octet-stream" />
+                <data android:scheme="file" android:mimeType="*/*" android:pathPattern=".*\.ngal" />
+                <data android:scheme="file" android:mimeType="*/*" android:pathPattern=".*\.zip" />
+            </intent-filter>
         </activity>
+
+        <provider
+            android:name=".NgalShareProvider"
+            android:authorities="top.hoha.nasyt.ngalgui.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
             android:name=".GameActivity"
             android:process=":game"

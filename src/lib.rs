@@ -15,6 +15,7 @@ mod fonts;
 mod game_logic;
 mod ime;
 mod package;
+mod pack;
 mod parser;
 mod save;
 mod texture;
@@ -249,6 +250,8 @@ static ANDROID_EXIT: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 #[cfg(target_os = "android")]
 static ANDROID_IN_GAME: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 #[cfg(target_os = "android")]
+static ANDROID_EDITOR: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+#[cfg(target_os = "android")]
 static ANDROID_FILES_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
 #[cfg(target_os = "android")]
 #[cfg(target_os = "android")]
@@ -316,6 +319,14 @@ pub(crate) fn poll_pending_input() -> Option<(i32, Option<String>)> {
     } else {
         Some((id, None))
     }
+}
+
+/// 编辑器里按返回键 / 点「退出」后由原生层置位，编辑器据此关闭窗口并结束进程。
+#[cfg(target_os = "android")]
+pub(crate) fn android_exit_requested() -> bool {
+    ANDROID_EXIT
+        .get()
+        .is_some_and(|flag| flag.swap(false, Ordering::AcqRel))
 }
 
 #[cfg(target_os = "android")]
@@ -419,6 +430,15 @@ pub extern "system" fn Java_top_hoha_nasyt_ngalgui_GameActivity_nativeBackPresse
     _env: *mut jni::sys::JNIEnv,
     _activity: jni::sys::jobject,
 ) -> jni::sys::jboolean {
+    let editor = ANDROID_EDITOR
+        .get()
+        .is_some_and(|state| state.load(Ordering::Acquire));
+    if editor {
+        if let Some(exit) = ANDROID_EXIT.get() {
+            exit.store(true, Ordering::Release);
+        }
+        return jni::sys::JNI_TRUE;
+    }
     let in_game = ANDROID_IN_GAME
         .get()
         .is_some_and(|state| state.load(Ordering::Acquire));
@@ -467,21 +487,28 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
         }
     };
     log(&format!("start root={root:?}"));
+    // edit-request.txt：第一行是项目目录，第二行可写 settings 直接打开游戏设置。
     let editing = root.as_ref().and_then(|root| {
         let request = root.join("edit-request.txt");
         let text = std::fs::read_to_string(&request).ok()?;
         let _ = std::fs::remove_file(&request);
-        Some(std::path::PathBuf::from(text.trim()))
+        let mut lines = text.lines();
+        let directory = lines.next()?.trim().to_string();
+        let settings = lines.any(|line| line.trim() == "settings");
+        Some((std::path::PathBuf::from(directory), settings))
     });
     log(&format!("editing={editing:?}"));
-    if let Some(directory) = editing {
+    if let Some((directory, open_settings)) = editing {
+        let _ = ANDROID_EDITOR.get_or_init(|| Arc::new(AtomicBool::new(true)));
+        let _ = ANDROID_EXIT.get_or_init(|| Arc::new(AtomicBool::new(false)));
         let result = eframe::run_native(
             "ngal-gui 编辑器",
             options,
             Box::new(move |cc| {
-                Ok(Box::new(editor::EditorApp::new(
+                Ok(Box::new(editor::EditorApp::new_with_settings(
                     directory.clone(),
                     &cc.egui_ctx,
+                    open_settings,
                 )))
             }),
         );

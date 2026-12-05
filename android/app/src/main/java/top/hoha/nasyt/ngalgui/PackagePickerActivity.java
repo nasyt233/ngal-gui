@@ -87,6 +87,7 @@ public final class PackagePickerActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         buildLibrary();
+        handleViewIntent(getIntent());
         if (state != null) return;
         if (!hasAllFilesAccess()) {
             showStoragePermissionDialog();
@@ -116,9 +117,61 @@ public final class PackagePickerActivity extends Activity {
                 .setPositiveButton("选择目录", (dialog, which) -> pickFolder()).show();
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleViewIntent(intent);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (preferences().getBoolean(AUTO_SCAN, true)) scanGames();
+    }
+
+    /** 从系统“打开方式”进来的 .ngal / .zip：确认后导入到游戏目录。 */
+    private void handleViewIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        Uri data = intent.getData();
+        if (data == null) return;
+        String name = displayName(data);
+        if (!supportedName(name)) {
+            showError("只能导入 .ngal 或 .zip 游戏包");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("导入游戏包")
+                .setMessage("把\n" + name + "\n导入到 " + gamesRoot().getAbsolutePath() + " ？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("导入", (dialog, which) -> importFromUri(data, name))
+                .show();
+    }
+
+    private void importFromUri(Uri uri, String name) {
+        if (!hasAllFilesAccess()) {
+            showStoragePermissionDialog();
+            return;
+        }
+        status.setText("正在导入 " + name + "…");
+        worker.execute(() -> {
+            try {
+                File out = new File(gamesRoot(), name);
+                File parent = out.getParentFile();
+                if (parent != null) parent.mkdirs();
+                try (InputStream input = open(uri); OutputStream output = new FileOutputStream(out)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                }
+                runOnUiThread(() -> {
+                    if (!active()) return;
+                    Toast.makeText(this, "已导入 " + name, Toast.LENGTH_LONG).show();
+                    scanGames();
+                });
+            } catch (Exception e) {
+                logError("导入游戏包失败（" + name + "）", e);
+                runOnUiThread(() -> openFailed("导入失败：" + describe(e)));
+            }
+        });
     }
 
     @Override protected void onDestroy() {
@@ -648,12 +701,16 @@ public final class PackagePickerActivity extends Activity {
 
         if (game.directory != null) {
             Button edit = action("编辑", false, () -> launchEditor(game.directory));
-            LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(62), dp(42));
-            editLp.rightMargin = dp(8);
+            LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(dp(58), dp(42));
+            editLp.rightMargin = dp(6);
             row.addView(edit, editLp);
         }
+        Button more = action("⋯", false, () -> showGameMenu(game));
+        LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        moreLp.rightMargin = dp(6);
+        row.addView(more, moreLp);
         Button open = action("打开", true, () -> openGame(game, false));
-        row.addView(open, new LinearLayout.LayoutParams(dp(76), dp(42)));
+        row.addView(open, new LinearLayout.LayoutParams(dp(66), dp(42)));
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(10);
@@ -825,6 +882,115 @@ public final class PackagePickerActivity extends Activity {
         });
     }
 
+    /** 每个游戏的「⋯」菜单：游戏设置 / 分享。 */
+    private void showGameMenu(Game game) {
+        List<String> items = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (game.directory != null) {
+            items.add("游戏设置");
+            actions.add(() -> launchEditor(game.directory, true));
+        }
+        items.add("分享游戏包");
+        actions.add(() -> shareGame(game));
+        new AlertDialog.Builder(this)
+                .setTitle(game.title)
+                .setItems(items.toArray(new String[0]), (dialog, which) -> actions.get(which).run())
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 分享：已导入的包直接分享，外部目录先打成 zip，共享目录直接分享 URI。 */
+    private void shareGame(Game game) {
+        if (game.pack != null && game.pack.isFile()) {
+            shareFile(game.pack);
+            return;
+        }
+        if (game.directory != null) {
+            status.setText("正在打包 " + game.title + "…");
+            worker.execute(() -> {
+                try {
+                    File pack = packDirectory(game.directory, game.title);
+                    runOnUiThread(() -> {
+                        if (!active()) return;
+                        status.setText("就绪");
+                        shareFile(pack);
+                    });
+                } catch (Exception e) {
+                    logError("分享前打包失败（" + game.title + "）", e);
+                    runOnUiThread(() -> openFailed("打包失败：" + describe(e)));
+                }
+            });
+            return;
+        }
+        if (game.uri != null) {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("application/octet-stream");
+            intent.putExtra(Intent.EXTRA_STREAM, game.uri);
+            intent.addFlags(READ);
+            startActivity(Intent.createChooser(intent, "分享游戏包"));
+            return;
+        }
+        showError("这个游戏没有可分享的文件");
+    }
+
+    private File shareDir() throws IOException {
+        File dir = new File(getCacheDir(), "share");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("无法创建分享目录");
+        return dir;
+    }
+
+    private File packDirectory(File directory, String title) throws IOException {
+        File assets = new File(directory, "assets");
+        if (!assets.isDirectory()) throw new IOException("这个目录里没有 assets");
+        String safe = title.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        if (safe.isEmpty()) safe = "game";
+        File out = new File(shareDir(), safe + ".zip");
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(out))) {
+            addZipDirectory(zip, assets, "assets");
+        }
+        return out;
+    }
+
+    private void addZipDirectory(ZipOutputStream zip, File dir, String prefix) throws IOException {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        Arrays.sort(files, Comparator.comparing(File::getName));
+        for (File file : files) {
+            if (file.getName().startsWith(".")) continue;
+            String path = prefix + "/" + file.getName();
+            if (file.isDirectory()) {
+                addZipDirectory(zip, file, path);
+            } else if (file.isFile()) {
+                zip.putNextEntry(new ZipEntry(path));
+                try (InputStream input = new java.io.FileInputStream(file)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) zip.write(buffer, 0, count);
+                }
+                zip.closeEntry();
+            }
+        }
+    }
+
+    private void shareFile(File source) {
+        try {
+            File target = new File(shareDir(), source.getName());
+            if (!source.getCanonicalPath().equals(target.getCanonicalPath())) {
+                Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            Uri uri = NgalShareProvider.uriFor(target);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("application/octet-stream");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.putExtra(Intent.EXTRA_SUBJECT, source.getName());
+            intent.addFlags(READ);
+            startActivity(Intent.createChooser(intent, "分享游戏包"));
+        } catch (Exception e) {
+            logError("分享失败（" + source.getName() + "）", e);
+            showError("分享失败：" + describe(e));
+        }
+    }
+
     private void createGame() {
         if (!hasAllFilesAccess()) {
             showStoragePermissionDialog();
@@ -854,12 +1020,17 @@ public final class PackagePickerActivity extends Activity {
     }
 
     private void launchEditor(File directory) {
+        launchEditor(directory, false);
+    }
+
+    /** openSettings=true 时编辑器会直接打开「游戏设置」窗口。 */
+    private void launchEditor(File directory, boolean openSettings) {
         try {
             if (!directory.isDirectory() && !directory.mkdirs()) {
                 throw new IOException("无法创建目录");
             }
             writeAtomically(getFilesDir().toPath().resolve("edit-request.txt"),
-                    directory.getAbsolutePath());
+                    directory.getAbsolutePath() + (openSettings ? "\nsettings" : ""));
             new File(getFilesDir(), "pending-uri.txt").delete();
             new File(getFilesDir(), "selected-package.txt").delete();
             new File(getFilesDir(), DIRECTORY_FILE).delete();
